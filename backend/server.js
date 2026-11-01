@@ -8,6 +8,7 @@ const cors = require("cors");
 const helmet = require("helmet");
 const mongoSanitize = require("express-mongo-sanitize");
 const hpp = require("hpp");
+const compression = require("compression");
 const {
   apiLimiter,
   authLimiter,
@@ -21,6 +22,7 @@ const uploadRoutes = require("./routes/uploadRoutes");
 
 const app = express();
 app.use(helmet());
+app.use(compression()); // Gzip/Brotli response compression
 const allowedOrigins = [
   "http://localhost:3000",
   "http://localhost:5173",
@@ -95,7 +97,12 @@ app.get("/api/health", (req, res) => {
 const PORT = process.env.PORT || 5000;
 
 mongoose
-  .connect(process.env.MONGODB_URI)
+  .connect(process.env.MONGODB_URI, {
+    maxPoolSize: 10,
+    minPoolSize: 2,
+    serverSelectionTimeoutMS: 5000,
+    socketTimeoutMS: 45000,
+  })
   .then(() => {
     console.log("Connected to MongoDB Atlas");
     app.listen(PORT, () => {

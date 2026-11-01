@@ -181,13 +181,22 @@ exports.createOrder = async (req, res) => {
 // @access  Private (Customer)
 exports.getMyOrders = async (req, res) => {
   try {
-    const orders = await Order.find({ customer: req.user.id }).sort({
-      createdAt: -1,
-    });
+    const page = Math.max(1, parseInt(req.query.page) || 1);
+    const limit = Math.min(50, parseInt(req.query.limit) || 20);
+    const skip = (page - 1) * limit;
+    const filter = { customer: req.user.id };
+
+    const [orders, total] = await Promise.all([
+      Order.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit).lean(),
+      Order.countDocuments(filter),
+    ]);
 
     res.status(200).json({
       success: true,
       count: orders.length,
+      total,
+      page,
+      pages: Math.ceil(total / limit),
       data: orders,
     });
   } catch (error) {
@@ -207,7 +216,7 @@ exports.getOrderById = async (req, res) => {
     const order = await Order.findById(req.params.id).populate(
       "customer",
       "name email phone",
-    );
+    ).lean();
 
     if (!order) {
       return res.status(404).json({
@@ -258,7 +267,8 @@ exports.getAllOrders = async (req, res) => {
 
     const orders = await Order.find(filter)
       .populate("customer", "name email phone")
-      .sort({ createdAt: -1 });
+      .sort({ createdAt: -1 })
+      .lean();
 
     res.status(200).json({
       success: true,

@@ -18,7 +18,7 @@ exports.getProducts = async (req, res) => {
       filter.title = { $regex: search.trim(), $options: "i" };
     }
 
-    const products = await Product.find(filter).sort({ createdAt: -1 });
+    const products = await Product.find(filter).select('title category subcategory badge description dietaryTags leadTimeHours isAvailable shelfLife variants').sort({ createdAt: -1 }).lean();
 
     res.status(200).json({
       success: true,
@@ -36,7 +36,7 @@ exports.getProducts = async (req, res) => {
 
 exports.getProductById = async (req, res) => {
   try {
-    const product = await Product.findById(req.params.id);
+    const product = await Product.findById(req.params.id).lean();
 
     if (!product || !product.isAvailable) {
       return res.status(404).json({

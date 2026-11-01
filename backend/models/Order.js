@@ -153,4 +153,7 @@ const orderSchema = new mongoose.Schema(
   }
 );
 
+orderSchema.index({ customer: 1, createdAt: -1 });
+orderSchema.index({ orderStatus: 1, 'fulfillment.deliveryDate': 1 });
+
 module.exports = mongoose.model('Order', orderSchema);
