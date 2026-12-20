@@ -71,10 +71,17 @@ app.use("/api/orders", orderRoutes);
 app.use("/api/payments", paymentRoutes);
 app.use("/api/upload", uploadRoutes);
 
+app.get("/api/health", (req, res) => {
+  res.status(200).json({ status: "healthy", timestamp: new Date() });
+});
+
 app.use((req, res) => {
-  res.status(404).json({
+  res.set("Cache-Control", "no-store");
+
+  return res.status(404).json({
     success: false,
-    message: `Cannot ${req.method} ${req.originalUrl} - Route not found on this server.`,
+    code: "ROUTE_NOT_FOUND",
+    message: "The requested endpoint does not exist.",
   });
 });
 
@@ -90,9 +97,7 @@ app.use((err, req, res, next) => {
   next();
 });
 
-app.get("/api/health", (req, res) => {
-  res.status(200).json({ status: "healthy", timestamp: new Date() });
-});
+
 
 const PORT = process.env.PORT || 5000;
 
