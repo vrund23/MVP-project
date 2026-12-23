@@ -5,11 +5,7 @@ const helmet = require("helmet");
 const mongoSanitize = require("express-mongo-sanitize");
 const hpp = require("hpp");
 const compression = require("compression");
-const {
-  apiLimiter,
-  authLimiter,
-  checkoutLimiter,
-} = require("./middleware/rateLimiter");
+const { apiLimiter } = require("./middleware/rateLimiter");
 const productRoutes = require("./routes/productRoutes");
 const authRoutes = require("./routes/authRoutes");
 const orderRoutes = require("./routes/orderRoutes");
@@ -65,14 +61,13 @@ app.use(
   }),
 );
 app.use("/api", apiLimiter);
-app.use("/api/auth", authLimiter);
-app.use("/api/payments", checkoutLimiter);
 
 app.use("/api/products", productRoutes);
 app.use("/api/auth", authRoutes);
 app.use("/api/orders", orderRoutes);
 app.use("/api/payments", paymentRoutes);
 app.use("/api/upload", uploadRoutes);
+
 app.get("/api/health", (req, res) => {
   res.status(200).json({ status: "healthy", timestamp: new Date() });
 });

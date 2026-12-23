@@ -100,7 +100,7 @@ exports.createOrder = async (req, res) => {
     });
   }
 
-  // 2. Lead Time Enforcement
+   // 2. Lead Time Enforcement
   const earliestPossibleDate = new Date(
     Date.now() + maxLeadTimeHours * 60 * 60 * 1000,
   );
@@ -159,7 +159,7 @@ exports.createOrder = async (req, res) => {
     dispatchOrderConfirmationAlerts(req.user.email, order);
   }
 
-  res.status(201).json({
+   res.status(201).json({
     success: true,
     message: "Order placed successfully.",
     data: order,
@@ -217,7 +217,7 @@ exports.getOrderById = async (req, res) => {
     });
   }
 
-  res.status(200).json({
+ res.status(200).json({
     success: true,
     data: order,
   });
@@ -243,7 +243,7 @@ exports.getAllOrders = async (req, res) => {
     .sort({ createdAt: -1 })
     .lean();
 
-    res.status(200).json({
+  res.status(200).json({
     success: true,
     count: orders.length,
     data: orders,
@@ -363,7 +363,7 @@ exports.cancelOrder = async (req, res) => {
       { _id: item.product, "variants.variantId": item.variantId },
       { $inc: { "variants.$.stock": item.quantity } },
     );
-  }
+    }
 
   order.orderStatus = "cancelled";
   order.cancellationReason = reason || "Cancelled by user/owner";
