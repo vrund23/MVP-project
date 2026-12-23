@@ -1,7 +1,7 @@
 // frontend/src/api.js
 // ─── Central API Client — wired to the real backend (Blocks 1-5) ────────────
 
-const BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
+const BASE_URL = (import.meta.env.VITE_API_URL || 'http://localhost:5000/api').replace(/\/+$/, '');
 
 // ─── Token Helpers ──────────────────────────────────────────────────────────
 const getToken = () => localStorage.getItem('m_token');
@@ -55,7 +55,7 @@ export const api = {
   getMe: () =>
     fetch(`${BASE_URL}/auth/me`, { headers: noBodyAuthHeaders() }).then(handleResponse),
 
-  // ── Products ──────────────────────────────────────────────────────────────
+// ── Products ──────────────────────────────────────────────────────────────
   // GET /api/products?category=&subcategory=&badge=&search=
   // Returns { success, count, data: Product[] }
   getProducts: (params = {}) =>
@@ -81,7 +81,7 @@ export const api = {
       body: JSON.stringify(payload),
     }).then(handleResponse),
 
-  // DELETE /api/products/:id  → soft-delete (isAvailable: false)  (owner only)
+    // DELETE /api/products/:id  → soft-delete (isAvailable: false)  (owner only)
   deleteProduct: (id) =>
     fetch(`${BASE_URL}/products/${id}`, {
       method: 'DELETE',
@@ -106,7 +106,7 @@ export const api = {
       headers: noBodyAuthHeaders(),
     }).then(handleResponse),
 
-  // GET /api/orders/:id  (owner OR the order's customer)
+    // GET /api/orders/:id  (owner OR the order's customer)
   getOrderById: (id) =>
     fetch(`${BASE_URL}/orders/${id}`, {
       headers: noBodyAuthHeaders(),
@@ -132,7 +132,7 @@ export const api = {
       ),
     }).then(handleResponse),
 
-  // PUT /api/orders/:id/cancel  (owner or customer, only before in_kitchen)
+    // PUT /api/orders/:id/cancel  (owner or customer, only before in_kitchen)
   // Body: { reason? }
   cancelOrder: (id, reason) =>
     fetch(`${BASE_URL}/orders/${id}/cancel`, {
@@ -158,7 +158,7 @@ export const api = {
       body: JSON.stringify(payload),
     }).then(handleResponse),
 
-  // ── Uploads (owner only) ──────────────────────────────────────────────────
+    // ── Uploads (owner only) ──────────────────────────────────────────────────
   // POST /api/upload/single  — multipart/form-data with field "image"
   uploadImage: (formData) =>
     fetch(`${BASE_URL}/upload/single`, {
@@ -176,4 +176,3 @@ export const api = {
 };
 
 export default api;
-
