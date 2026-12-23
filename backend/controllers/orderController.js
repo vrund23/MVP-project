@@ -2,7 +2,7 @@ const {
   sendStatusUpdateEmail,
   sendCancellationEmail,
 } = require("../services/emailService");
-// controllers/orderController.js
+const { isObject, textFields, parseDeliveryDate } = require("../serialization");
 const Order = require("../models/Order");
 const Product = require("../models/Product");
 const {
@@ -13,7 +13,7 @@ const {
 // @route   POST /api/orders
 // @access  Private (Customer & Owner)
 exports.createOrder = async (req, res) => {
-  const { items, customizations, fulfillment, paymentMethod } = req.body;
+  const { items, customizations = {}, fulfillment, paymentMethod = "cod" } = req.body;
 
   if (!Array.isArray(items) || items.length === 0) {
     return res.status(400).json({
@@ -22,18 +22,35 @@ exports.createOrder = async (req, res) => {
     });
   }
 
-  if (!fulfillment || !fulfillment.deliveryDate || !fulfillment.timeSlot) {
+  const validItems = items.every(item =>
+    isObject(item) && typeof item.productId === "string" &&
+    /^[a-f0-9]{24}$/i.test(item.productId) &&
+    typeof item.variantId === "string" && item.variantId.trim() &&
+    Number.isSafeInteger(item.quantity) && item.quantity > 0
+  );
+  if (!validItems) {
     return res.status(400).json({
       success: false,
-      message: "Fulfillment date and time slot are required.",
+      message: "Each item needs a product ID, variant ID and positive whole quantity.",
     });
   }
 
-  const requestedDate = new Date(fulfillment.deliveryDate);
-  if (isNaN(requestedDate.getTime())) {
+  if (!isObject(fulfillment) || typeof fulfillment.timeSlot !== "string" ||
+      (fulfillment.method !== undefined && typeof fulfillment.method !== "string") ||
+      typeof paymentMethod !== "string") {
+    return res.status(400).json({ success: false, message: "Invalid fulfillment or payment details." });
+  }
+  const { shippingAddress = {} } = fulfillment;
+  if (!textFields(customizations, ["cakeMessage", "greetingCardMessage", "dietaryNote"]) ||
+      !textFields(shippingAddress, ["recipientName", "recipientPhone", "street", "city", "pincode"])) {
+    return res.status(400).json({ success: false, message: "Notes and address fields must be text." });
+  }
+
+  const requestedDate = parseDeliveryDate(fulfillment.deliveryDate);
+  if (!requestedDate) {
     return res.status(400).json({
       success: false,
-      message: "Invalid delivery date provided.",
+      message: "Provide a valid delivery date or an ISO timestamp with a time zone.",
     });
   }
 
@@ -111,7 +128,32 @@ exports.createOrder = async (req, res) => {
     });
   }
 
-  // 3. Atomic Stock Decrement ($inc: -qty)
+  // 3. Validate the complete order, including schema enums and note lengths, before stock writes.
+  const deliveryFee = fulfillment.method === "pickup" ? 0 : 50;
+  const finalAmount = calculatedItemsTotal + deliveryFee;
+
+  if (!Number.isFinite(finalAmount)) {
+    return res.status(400).json({ success: false, message: "Order total is out of range." });
+  }
+  const order = new Order({
+    customer: req.user.id,
+    items: validatedSnapshots,
+    customizations,
+    fulfillment: { ...fulfillment, deliveryDate: requestedDate },
+    pricing: {
+      itemsTotal: calculatedItemsTotal,
+      deliveryFee,
+      totalAmount: finalAmount,
+    },
+    payment: {
+      method: paymentMethod,
+      status: "pending",
+    },
+    orderStatus: "placed",
+  });
+  await order.validate();
+
+  // 4. Atomic Stock Decrement ($inc: -qty)
   for (const deduction of stockDeductionQueue) {
     const updateResult = await Product.updateOne(
       {
@@ -133,33 +175,13 @@ exports.createOrder = async (req, res) => {
     }
   }
 
-  // 4. Calculate Final Pricing
-  const deliveryFee = fulfillment.method === "pickup" ? 0 : 50;
-  const finalAmount = calculatedItemsTotal + deliveryFee;
-
-  // 5. Create Order Document
-  const order = await Order.create({
-    customer: req.user.id,
-    items: validatedSnapshots,
-    customizations: customizations || {},
-    fulfillment,
-    pricing: {
-      itemsTotal: calculatedItemsTotal,
-      deliveryFee,
-      totalAmount: finalAmount,
-    },
-    payment: {
-      method: paymentMethod || "cod",
-      status: "pending",
-    },
-    orderStatus: "placed",
-  });
+  await order.save();
 
   if (order.payment.method === "cod") {
     dispatchOrderConfirmationAlerts(req.user.email, order);
   }
 
-   res.status(201).json({
+  res.status(201).json({
     success: true,
     message: "Order placed successfully.",
     data: order,
@@ -270,7 +292,7 @@ exports.updateOrderStatus = async (req, res) => {
     "cancelled",
   ];
 
-  if (!orderStatus && !paymentStatus) {
+  if (!textFields(req.body, ["orderStatus", "paymentStatus"]) || (!orderStatus && !paymentStatus)) {
     return res.status(400).json({
       success: false,
       message: "Provide an order or payment status.",
@@ -318,6 +340,9 @@ exports.updateOrderStatus = async (req, res) => {
 // @access  Private (Customer or Owner)
 exports.cancelOrder = async (req, res) => {
   const { reason } = req.body;
+  if (reason !== undefined && typeof reason !== "string") {
+    return res.status(400).json({ success: false, message: "Cancellation reason must be text." });
+  }
   const order = await Order.findById(req.params.id);
 
   if (!order) {

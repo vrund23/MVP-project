@@ -1,6 +1,7 @@
 // controllers/authController.js
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
+const { textFields } = require('../serialization');
 
 // Centralized Token Generator with Safety Fallback
 const generateToken = (userId, userRole) => {
@@ -25,6 +26,10 @@ exports.register = async (req, res) => {
       success: false,
       message: 'Name, email, and password are required.'
     });
+  }
+
+  if (!textFields(req.body, ['phone', 'role', 'ownerPasscode'])) {
+    return res.status(400).json({ success: false, message: 'Invalid registration fields.' });
   }
 
   // Check if user already exists
