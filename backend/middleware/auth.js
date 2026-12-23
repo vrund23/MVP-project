@@ -1,6 +1,5 @@
 // middleware/auth.js
 const jwt = require('jsonwebtoken');
-const User = require('../models/User');
 
 // 1. Authentication Check: Verifies the JWT token
 exports.protect = async (req, res, next) => {
@@ -15,6 +14,7 @@ exports.protect = async (req, res, next) => {
     }
 
     if (!token) {
+      res.set('WWW-Authenticate', 'Bearer realm="api"');
       return res.status(401).json({
         success: false,
         message: 'Authentication required. No token provided.'
@@ -28,6 +28,7 @@ exports.protect = async (req, res, next) => {
     req.user = decoded;
     next();
   } catch (error) {
+    res.set('WWW-Authenticate', 'Bearer realm="api", error="invalid_token"');
     return res.status(401).json({
       success: false,
       message: 'Invalid, expired, or manipulated token.'
