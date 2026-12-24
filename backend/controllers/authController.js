@@ -1,5 +1,6 @@
 const { issueToken, jwtSecret, ownerRegistrationAllowed } = require('../config/auth');
 const User = require('../models/User');
+const { validEmail, validPhone } = require('../validation');
 const { textFields } = require('../serialization');
 
 // @desc    Register new user
@@ -21,6 +22,12 @@ exports.register = async (req, res) => {
 
   if (!name.trim() || !email.trim() || (role !== undefined && !['customer', 'owner'].includes(role))) {
     return res.status(400).json({ success: false, message: 'Invalid registration fields.' });
+  }
+  if (!validEmail(email.trim())) {
+    return res.status(400).json({ success: false, message: 'Enter a valid email address.' });
+  }
+  if (phone?.trim() && !validPhone(phone)) {
+    return res.status(400).json({ success: false, message: 'Enter a 10-digit mobile number, optionally prefixed with +91.' });
   }
   // bcrypt uses only the first 72 bytes. Keep existing accounts able to sign in.
   if (Array.from(password.trim()).length < 12 || Buffer.byteLength(password) > 72) {
@@ -74,7 +81,7 @@ exports.register = async (req, res) => {
 exports.login = async (req, res) => {
   const { email, password } = req.body;
 
-  if (typeof email !== 'string' || !email || typeof password !== 'string' || !password) {
+  if (typeof email !== 'string' || !validEmail(email.trim()) || typeof password !== 'string' || !password) {
     return res.status(400).json({
       success: false,
       message: 'Please provide both email and password.'

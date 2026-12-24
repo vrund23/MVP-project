@@ -1,5 +1,6 @@
 // models/Order.js
 const mongoose = require('mongoose');
+const { slotHours } = require('../validation');
 
 const orderItemSchema = new mongoose.Schema({
   product: {
@@ -87,11 +88,7 @@ const orderSchema = new mongoose.Schema(
       },
       timeSlot: {
         type: String,
-        enum: [
-          'morning_10_13',   // 10:00 AM - 01:00 PM
-          'afternoon_14_17', // 02:00 PM - 05:00 PM
-          'evening_18_21'    // 06:00 PM - 09:00 PM
-        ],
+        enum: Object.keys(slotHours),
         required: [true, 'Please select a preferred time slot']
       },
       shippingAddress: {
@@ -123,6 +120,7 @@ const orderSchema = new mongoose.Schema(
         enum: ['pending', 'paid', 'failed', 'refunded'],
         default: 'pending'
       },
+      razorpayOrderId: String,
       transactionId: {
         type: String,
         default: ''

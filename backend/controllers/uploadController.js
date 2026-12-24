@@ -2,12 +2,14 @@
 const streamifier = require('streamifier');
 const cloudinary = require('../config/cloudinary');
 
+const catalogFolder = 'bakery_catalog';
+
 // Helper to wrap Cloudinary upload_stream in a Promise
-const uploadToCloudinaryStream = (fileBuffer, folderName) => {
+const uploadToCloudinaryStream = fileBuffer => {
   return new Promise((resolve, reject) => {
     const uploadStream = cloudinary.uploader.upload_stream(
       {
-        folder: folderName || 'bakery_products',
+        folder: catalogFolder,
         format: 'webp',               // Automatically convert to lightweight WebP
         transformation: [
           { width: 1000, height: 1000, crop: 'limit', quality: 'auto' } // Optimize quality & dimensions
@@ -34,7 +36,7 @@ exports.uploadSingleImage = async (req, res) => {
     });
   }
 
-  const result = await uploadToCloudinaryStream(req.file.buffer, 'bakery_catalog');
+  const result = await uploadToCloudinaryStream(req.file.buffer);
 
   res.status(200).json({
     success: true,
@@ -60,7 +62,7 @@ exports.uploadMultipleImages = async (req, res) => {
   }
 
   const uploadPromises = req.files.map((file) =>
-    uploadToCloudinaryStream(file.buffer, 'bakery_catalog')
+    uploadToCloudinaryStream(file.buffer)
   );
 
   const results = await Promise.all(uploadPromises);
@@ -84,10 +86,13 @@ exports.deleteImage = async (req, res) => {
   // Cloudinary folder ids contain slashes (e.g. bakery_catalog/xyz)
   const { publicId } = req.params;
 
-  if (!publicId) {
+  const validSegment = part => part !== '.' && part !== '..' && part === part.trim() &&
+    /^[\p{L}\p{M}\p{N} ._+-]+$/u.test(part);
+  if (!publicId?.startsWith(catalogFolder + '/') || publicId.length > 255 ||
+      !publicId.split('/').every(validSegment)) {
     return res.status(400).json({
       success: false,
-      message: 'publicId parameter is required.'
+      message: 'A valid catalog image ID is required.'
     });
   }
 

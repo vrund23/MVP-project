@@ -11,6 +11,21 @@ const transporter = nodemailer.createTransport({
   }
 });
 
+// Escape at the HTML boundary so the stored notes and catalog values stay intact.
+const entities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+function htmlText(value) {
+  return String(value ?? '').replace(/[&<>"']/g, ch => entities[ch]).replace(/\r\n?|\n/g, '<br>');
+}
+
+const bakeryDate = new Intl.DateTimeFormat('en-IN', {
+  timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric',
+});
+
+function fulfillmentDate(order) {
+  const date = new Date(order.fulfillment?.deliveryDate);
+  return Number.isFinite(date.getTime()) ? bakeryDate.format(date) : 'Not specified';
+}
+
 // Helper: Customer Receipt Template
 const generateReceiptHtml = (order) => {
   const items = Array.isArray(order.items) ? order.items : [];

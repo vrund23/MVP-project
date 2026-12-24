@@ -1,4 +1,5 @@
 const crypto = require('node:crypto');
+const { toPaise } = require('../money');
 const razorpay = require('../config/razorpay');
 const Order = require('../models/Order');
 const { dispatchOrderConfirmationAlerts } = require('../services/notificationService');
@@ -48,7 +49,8 @@ exports.createRazorpayOrder = async (req, res) => {
   if (!order) return;
   if (!pendingPayment(order)) return fail(res, 409, 'This order cannot accept online payment.');
 
-  const amount = Math.round(order.pricing.totalAmount * 100);
+  const amount = toPaise(order.pricing.totalAmount);
+  if (!amount) return fail(res, 400, 'Order total is invalid for online payment.');
   let gatewayId = order.payment.razorpayOrderId;
   if (!gatewayId) {
     const gateway = await razorpay.orders.create({
@@ -77,15 +79,17 @@ exports.createRazorpayOrder = async (req, res) => {
 
 exports.verifyPayment = async (req, res) => {
   const { internalOrderId, razorpay_order_id, razorpay_payment_id, razorpay_signature } = req.body;
-  if (![razorpay_order_id, razorpay_payment_id, razorpay_signature].every(v => typeof v === 'string' && v.trim())) {
-    return fail(res, 400, 'Incomplete payment verification parameters.');
+  if (typeof razorpay_order_id !== 'string' || !/^order_[A-Za-z0-9_]+$/.test(razorpay_order_id) ||
+      typeof razorpay_payment_id !== 'string' || !/^pay_[A-Za-z0-9_]+$/.test(razorpay_payment_id) ||
+      typeof razorpay_signature !== 'string' || !/^[0-9a-f]{64}$/i.test(razorpay_signature)) {
+    return fail(res, 400, 'Invalid payment verification parameters.');
   }
   const order = await authorizedOrder(req, res, internalOrderId);
   if (!order) return;
 
   // Use the server's original Razorpay order ID, never a replacement from the browser.
   const gatewayId = order.payment.razorpayOrderId;
-  if (!gatewayId || gatewayId !== razorpay_order_id || !/^[0-9a-f]{64}$/i.test(razorpay_signature)) {
+  if (!gatewayId || gatewayId !== razorpay_order_id) {
     return fail(res, 400, 'Payment verification failed.');
   }
   const expected = crypto.createHmac('sha256', process.env.RAZORPAY_KEY_SECRET)

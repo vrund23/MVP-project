@@ -1,17 +1,29 @@
 const Product = require("../models/Product");
 const { textFields } = require("../serialization");
+const { toPaise } = require("../money");
+
+const categories = Product.schema.path("category").enumValues;
+const dietaryTags = Product.schema.path("dietaryTags").getEmbeddedSchemaType().enumValues;
 
 const publicCache = "public, max-age=300, stale-while-revalidate=60";
 
 exports.getProducts = async (req, res) => {
   const { category, subcategory, badge, search } = req.query;
-  if (Array.isArray(category)) {
-    return res.status(400).json({ success: false, message: "Specify one category at a time." });
+  // HPP keeps repeated parameters either as arrays or in queryPolluted.
+  for (const key of ["category", "subcategory", "badge", "search"]) {
+    const value = req.query[key];
+    if (value === undefined) continue;
+    if (req.queryPolluted?.[key] || typeof value !== "string" || !value.trim() || value.includes("\0")) {
+      return res.status(400).json({ success: false, message: `Specify one nonempty ${key} value.` });
+    }
   }
   const filter = { isAvailable: true };
 
   if (category) {
     filter.category = category.toLowerCase().trim();
+    if (!categories.includes(filter.category)) {
+      return res.status(400).json({ success: false, message: "Unknown product category." });
+    }
   }
   if (subcategory) {
     filter.subcategory = subcategory.toLowerCase().trim();
@@ -20,7 +32,9 @@ exports.getProducts = async (req, res) => {
     filter.badge = badge.trim();
   }
   if (search) {
-    filter.title = { $regex: search.trim(), $options: "i" };
+    // Search for the customer's text literally, including brackets and punctuation.
+    const literal = search.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    filter.title = { $regex: literal, $options: "i" };
   }
 
   const products = await Product.find(filter).select('title category subcategory badge description dietaryTags leadTimeHours isAvailable shelfLife variants').sort({ createdAt: -1 }).lean();
@@ -48,34 +62,58 @@ exports.getProductById = async (req, res) => {
   });
 };
 
-const productText = ["title", "category", "subcategory", "badge", "description",
-  "packagingType", "storageInstructions", "shelfLife"];
+const requiredText = ["title", "category", "subcategory", "description", "shelfLife"];
+const productText = [...requiredText, "badge", "packagingType", "storageInstructions"];
 const productNumbers = ["leadTimeHours", "cocoaPercentage", "cakeLevels"];
 const productLists = ["dietaryTags", "itemsIncluded"];
-const variantText = ["variantId", "subtype", "label", "weight", "servings", "imageUrl"];
+const requiredVariantText = ["variantId", "subtype", "label", "weight", "imageUrl"];
+const variantText = [...requiredVariantText, "servings"];
 
-// Accept partial edits without letting Mongoose coerce strings into flags, lists or numbers.
-function readProduct(body) {
-  const { variants, isAvailable } = body;
+function validImageUrl(value) {
+  const text = value.trim();
+  if (!/^https?:\/\/[^/]/i.test(text) || /[\s\\\x00-\x1f]/.test(text)) return false;
+  const url = URL.parse(text);
+  return url && !url.username && !url.password;
+}
+
+function validVariants(variants) {
+  if (!Array.isArray(variants) || !variants.length) return false;
+  const ids = new Set();
+  for (const v of variants) {
+    if (!textFields(v, variantText) || requiredVariantText.some(key => !v[key]?.trim())) return false;
+    if (!validImageUrl(v.imageUrl) || toPaise(v.price) === null) return false;
+    if (v.stock !== undefined && (!Number.isSafeInteger(v.stock) || v.stock < 0)) return false;
+
+    // Mongoose trims the ID before saving. Each stock update must target one variant.
+    const id = v.variantId.trim();
+    if (ids.has(id)) return false;
+    ids.add(id);
+  }
+  return true;
+}
+
+// Partial edits may omit required fields but cannot clear them.
+function readProduct(body, creating = false) {
+  const { variants, isAvailable, category, leadTimeHours, cocoaPercentage, cakeLevels } = body;
   if (!textFields(body, productText)) return null;
+  if (requiredText.some(key => (creating || body[key] !== undefined) && !body[key]?.trim())) return null;
+  if (category !== undefined && !categories.includes(category)) return null;
   if (isAvailable !== undefined && typeof isAvailable !== "boolean") return null;
-  for (const key of productNumbers) {
-    if (body[key] !== undefined && !Number.isFinite(body[key])) return null;
+  if (cakeLevels !== undefined && (!Number.isInteger(cakeLevels) || cakeLevels < 1 || cakeLevels > 5)) return null;
+  if (cocoaPercentage !== undefined && (!Number.isFinite(cocoaPercentage) || cocoaPercentage < 0 || cocoaPercentage > 100)) return null;
+  if (leadTimeHours !== undefined) {
+    if (!Number.isFinite(leadTimeHours) || leadTimeHours < 0) return null;
+    const earliest = new Date(Date.now() + leadTimeHours * 3600000);
+    if (!Number.isFinite(earliest.getTime())) return null;
   }
   for (const key of productLists) {
     const list = body[key];
-    if (list !== undefined && (!Array.isArray(list) || !list.every(v => typeof v === "string"))) {
+    if (list !== undefined && (!Array.isArray(list) || !list.every(v => typeof v === "string" && v.trim()))) {
       return null;
     }
   }
-  if (variants !== undefined) {
-    if (!Array.isArray(variants) || !variants.length) return null;
-    for (const v of variants) {
-      if (!textFields(v, variantText) || !Number.isFinite(v.price)) return null;
-      if (v.stock !== undefined && !Number.isSafeInteger(v.stock)) return null;
-      if (/^data:/i.test(v.imageUrl?.trim())) return null;
-    }
-  }
+  if (body.dietaryTags?.some(tag => !dietaryTags.includes(tag))) return null;
+  if ((creating || variants !== undefined) && !validVariants(variants)) return null;
 
   const input = {};
   for (const key of [...productText, ...productNumbers, ...productLists, "isAvailable", "variants"]) {
@@ -87,7 +125,7 @@ function readProduct(body) {
 function invalidProduct(res) {
   return res.status(400).json({
     success: false,
-    message: "Check the product fields. Use numbers for prices and stock, and a URL for images.",
+    message: "Check required product fields, unique variant IDs, rupee prices with up to two decimals, stock and image URLs.",
   });
 }
 

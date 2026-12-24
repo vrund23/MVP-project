@@ -73,7 +73,12 @@ test('authorization and atomic order changes with local MongoDB', async t => {
   const readStock = async () => (await Product.findById(product._id)).variants[0].stock;
   const place = async (paymentMethod, method = 'pickup') => (await request('/orders', buyer.token, {
     items: [{ productId: product.id, variantId: variant.variantId, quantity: 1 }], paymentMethod,
-    fulfillment: { method, timeSlot: 'morning_10_13', deliveryDate: '2099-06-15' },
+    fulfillment: {
+      method, timeSlot: 'morning_10_13', deliveryDate: '2099-06-15',
+      shippingAddress: method === 'delivery' ? {
+        recipientName: 'Buyer', recipientPhone: '0123456789', street: 'Test Lane', city: 'Pune', pincode: '001234',
+      } : undefined,
+    },
   }, 201)).data._id;
   const a = await place('card');
   const b = await place('online_upi');
@@ -139,6 +144,40 @@ test('authorization and atomic order changes with local MongoDB', async t => {
   await cancel(incomplete, owner, 500);
   assert.equal(await readStock(), previousStock);
   assert.equal((await Order.findById(incomplete)).orderStatus, 'placed');
+  // A second variant sells out after validation but before the first write.
+  // The other variant still has stock, so checking two independent array paths
+  // would be insufficient. Both deductions and the new order must roll back.
+  await require('../middleware/rateLimiter').checkoutLimiter.resetKey('127.0.0.1');
+  const [first, second] = product.variants;
+  const cart = {
+    items: [first, second].map(v => ({ productId: product.id, variantId: v.variantId, quantity: 1 })),
+    fulfillment: { method: 'pickup', timeSlot: 'morning_10_13', deliveryDate: '2099-06-15' },
+  };
+  const orderCount = await Order.countDocuments();
+  const notices = alerts.mock.callCount();
+  const transaction = Order.db.transaction.bind(Order.db);
+  const sellOut = t.mock.method(Order.db, 'transaction', async callback => {
+    await Product.updateOne({ _id: product._id }, { $set: { 'variants.1.stock': 0 } });
+    return transaction(callback);
+  });
+  await request('/orders', buyer.token, cart, 409);
+  assert.equal(sellOut.mock.callCount(), 1);
+  sellOut.mock.restore();
+  assert.equal(await readStock(), previousStock);
+  assert.equal((await Product.findById(product.id)).variants[1].stock, 0);
+  assert.equal(await Order.countDocuments(), orderCount);
+  assert.equal(alerts.mock.callCount(), notices);
+
+  // Race two carts for the last unit. Only one may complete and send a receipt.
+  await Product.updateOne({ _id: product._id }, { $set: { 'variants.1.stock': 1 } });
+  const attempts = await Promise.all([buyer, other].map(user => request('/orders', user.token, cart, null)));
+  assert.equal(attempts.filter(r => r.status === 201).length, 1);
+  assert.ok(attempts.every(r => [201, 400, 409].includes(r.status)));
+  assert.equal(await readStock(), previousStock - 1);
+  assert.equal((await Product.findById(product.id)).variants[1].stock, 0);
+  assert.equal(await Order.countDocuments(), orderCount + 1);
+  assert.equal(alerts.mock.callCount(), notices + 1);
+
   await User.updateOne({ _id: owner.user.id }, { role: 'customer' });
   await request('/orders', owner.token, undefined, 401);
   await User.deleteOne({ _id: buyer.user.id });

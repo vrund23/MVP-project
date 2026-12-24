@@ -1,6 +1,7 @@
 // models/User.js
 const mongoose = require('mongoose');
 const bcrypt = require('bcryptjs');
+const { validEmail, validPhone } = require('../validation');
 
 const userSchema = new mongoose.Schema(
   {
@@ -16,10 +17,7 @@ const userSchema = new mongoose.Schema(
       lowercase: true,
       trim: true,
       maxlength: 254,
-      match: [
-        /^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$/,
-        'Please enter a valid email address'
-      ]
+       validate: [validEmail, 'Please enter a valid email address']
     },
     password: {
       type: String,
@@ -30,7 +28,8 @@ const userSchema = new mongoose.Schema(
     phone: {
       type: String,
       trim: true,
-      default: ''
+      default: '',
+      validate: [value => !value || validPhone(value), 'Invalid phone number']
     },
     // Defines Role-Based Access Control (RBAC)
     role: {
