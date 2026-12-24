@@ -1,4 +1,5 @@
 const Product = require("../models/Product");
+const { textFields } = require("../serialization");
 
 const publicCache = "public, max-age=300, stale-while-revalidate=60";
 
@@ -47,8 +48,53 @@ exports.getProductById = async (req, res) => {
   });
 };
 
+const productText = ["title", "category", "subcategory", "badge", "description",
+  "packagingType", "storageInstructions", "shelfLife"];
+const productNumbers = ["leadTimeHours", "cocoaPercentage", "cakeLevels"];
+const productLists = ["dietaryTags", "itemsIncluded"];
+const variantText = ["variantId", "subtype", "label", "weight", "servings", "imageUrl"];
+
+// Accept partial edits without letting Mongoose coerce strings into flags, lists or numbers.
+function readProduct(body) {
+  const { variants, isAvailable } = body;
+  if (!textFields(body, productText)) return null;
+  if (isAvailable !== undefined && typeof isAvailable !== "boolean") return null;
+  for (const key of productNumbers) {
+    if (body[key] !== undefined && !Number.isFinite(body[key])) return null;
+  }
+  for (const key of productLists) {
+    const list = body[key];
+    if (list !== undefined && (!Array.isArray(list) || !list.every(v => typeof v === "string"))) {
+      return null;
+    }
+  }
+  if (variants !== undefined) {
+    if (!Array.isArray(variants) || !variants.length) return null;
+    for (const v of variants) {
+      if (!textFields(v, variantText) || !Number.isFinite(v.price)) return null;
+      if (v.stock !== undefined && !Number.isSafeInteger(v.stock)) return null;
+      if (/^data:/i.test(v.imageUrl?.trim())) return null;
+    }
+  }
+
+  const input = {};
+  for (const key of [...productText, ...productNumbers, ...productLists, "isAvailable", "variants"]) {
+    if (body[key] !== undefined) input[key] = body[key];
+  }
+  return Object.keys(input).length ? input : null;
+}
+
+function invalidProduct(res) {
+  return res.status(400).json({
+    success: false,
+    message: "Check the product fields. Use numbers for prices and stock, and a URL for images.",
+  });
+}
+
 exports.createProduct = async (req, res) => {
-  const product = await Product.create(req.body);
+  const input = readProduct(req.body);
+  if (!input) return invalidProduct(res);
+  const product = await Product.create(input);
 
   res.status(201).json({
     success: true,
@@ -58,7 +104,9 @@ exports.createProduct = async (req, res) => {
 };
 
 exports.updateProduct = async (req, res) => {
-  const product = await Product.findByIdAndUpdate(req.params.id, req.body, {
+  const input = readProduct(req.body);
+  if (!input) return invalidProduct(res);
+  const product = await Product.findByIdAndUpdate(req.params.id, input, {
     new: true,
     runValidators: true,
   });

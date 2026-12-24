@@ -10,7 +10,7 @@ const { dispatchOrderConfirmationAlerts } = require('../services/notificationSer
 exports.createRazorpayOrder = async (req, res) => {
   const { orderId } = req.body;
 
-  if (!orderId) {
+  if (typeof orderId !== 'string' || !orderId.trim()) {
     return res.status(400).json({
       success: false,
       message: 'Order ID is required to initiate payment.'
@@ -79,7 +79,8 @@ exports.verifyPayment = async (req, res) => {
     razorpay_signature
   } = req.body;
 
-  if (!internalOrderId || !razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
+  const fields = [internalOrderId, razorpay_order_id, razorpay_payment_id, razorpay_signature];
+  if (!fields.every(value => typeof value === 'string' && value.trim().length > 0)) {
     return res.status(400).json({
       success: false,
       message: 'Incomplete payment verification parameters.'

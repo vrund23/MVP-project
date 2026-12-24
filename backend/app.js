@@ -1,4 +1,5 @@
 const express = require("express");
+const { readJson, writeJson } = require("./serialization");
 const { methodNotAllowed, notFound, handleError } = require("./middleware/http");
 const cors = require("cors");
 const helmet = require("helmet");
@@ -13,6 +14,7 @@ const paymentRoutes = require("./routes/paymentRoutes");
 const uploadRoutes = require("./routes/uploadRoutes");
 
 const app = express();
+app.set("json replacer", writeJson);
 app.use(helmet());
 app.use((req, res, next) => {
   // Only successful public catalog reads opt into shared caching.
@@ -43,7 +45,7 @@ app.use(
     allowedHeaders: ["Content-Type", "Authorization"],
   }),
 );
-app.use(express.json({ limit: "10kb" }));
+app.use(express.json({ limit: "10kb", reviver: readJson }));
 // Express 5 exposes a getter. The sanitizer needs a writable query object.
 app.use((req, res, next) => {
   Object.defineProperty(req, "query", {
