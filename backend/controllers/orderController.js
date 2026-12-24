@@ -282,29 +282,12 @@ function ownerOrderResponse(updated, populatedOrder) {
 // @access  Private/Owner
 exports.updateOrderStatus = async (req, res) => {
   const { orderStatus, paymentStatus } = req.body;
-  const allowedStatuses = [
-    "placed",
-    "confirmed",
-    "in_kitchen",
-    "ready_for_pickup",
-    "out_for_delivery",
-    "delivered",
-    "cancelled",
-  ];
-
   if (!textFields(req.body, ["orderStatus", "paymentStatus"]) || (!orderStatus && !paymentStatus)) {
     return res.status(400).json({
       success: false,
       message: "Provide an order or payment status.",
     });
   }
-  if (orderStatus && !allowedStatuses.includes(orderStatus)) {
-    return res.status(400).json({
-      success: false,
-      message: `Invalid status: '${orderStatus}'. Allowed: ${allowedStatuses.join(", ")}`,
-    });
-  }
-
   const order = await Order.findById(req.params.id);
   if (!order) {
     return res.status(404).json({
@@ -313,10 +296,34 @@ exports.updateOrderStatus = async (req, res) => {
     });
   }
 
-  if (orderStatus) order.orderStatus = orderStatus;
-  if (paymentStatus) order.payment.status = paymentStatus;
+   if (paymentStatus && order.payment.method !== "cod") {
+    return res.status(403).json({ success: false, message: "Online payments require gateway verification." });
+  }
+  const nextStatus = {
+    placed: "confirmed",
+    confirmed: "in_kitchen",
+    in_kitchen: order.fulfillment.method === "pickup" ? "ready_for_pickup" : "out_for_delivery",
+    ready_for_pickup: "delivered",
+    out_for_delivery: "delivered",
+  };
+  if (orderStatus && orderStatus !== nextStatus[order.orderStatus]) {
+    return res.status(400).json({ success: false, message: "Invalid order transition. Use the cancellation action to cancel." });
+  }
+  if (orderStatus && order.payment.method !== "cod" && order.payment.status !== "paid") {
+    return res.status(409).json({ success: false, message: "Waiting for online payment verification." });
+  }
+  const changes = {};
+  if (orderStatus) changes.orderStatus = orderStatus;
+  if (paymentStatus) changes["payment.status"] = paymentStatus;
 
-  const updated = await order.save();
+  const updated = await Order.findOneAndUpdate(
+    { _id: order._id, orderStatus: order.orderStatus, "payment.status": order.payment.status },
+    { $set: changes },
+    { returnDocument: "after", runValidators: true },
+  );
+  if (!updated) {
+    return res.status(409).json({ success: false, message: "Order changed. Please refresh." });
+  }
 
   const populatedOrder = await Order.findById(updated._id).populate(
     "customer",
@@ -363,36 +370,32 @@ exports.cancelOrder = async (req, res) => {
     });
   }
 
-  // Cancellation guard: Can't cancel if already being baked or out for delivery
-  if (
-    ["in_kitchen", "out_for_delivery", "delivered"].includes(
-      order.orderStatus,
-    )
-  ) {
-    return res.status(400).json({
-      success: false,
-      message: `Cannot cancel an order currently '${order.orderStatus}'. Please contact bakery support directly.`,
-    });
+  if (!["placed", "confirmed"].includes(order.orderStatus)) {
+    return res.status(400).json({ success: false, message: "Only placed or confirmed orders can be cancelled." });
   }
 
-  if (order.orderStatus === "cancelled") {
-    return res.status(400).json({
-      success: false,
-      message: "Order is already cancelled.",
-    });
-  }
-
-  // Restock variants atomically ($inc: +quantity)
-  for (const item of order.items) {
-    await Product.updateOne(
-      { _id: item.product, "variants.variantId": item.variantId },
-      { $inc: { "variants.$.stock": item.quantity } },
+  // Claim the current state and restore all items in one transaction. A competing
+  // cancellation or kitchen update must not restore any additional stock.
+  const updated = await Order.db.transaction(async (session) => {
+    const cancelled = await Order.findOneAndUpdate(
+      { _id: order._id, customer: order.customer, orderStatus: order.orderStatus },
+      { $set: { orderStatus: "cancelled", cancellationReason: reason || "Cancelled by user/owner" } },
+      { session, returnDocument: "after", runValidators: true },
     );
+    if (!cancelled) return null;
+    for (const item of cancelled.items) {
+      const result = await Product.updateOne(
+        { _id: item.product, "variants.variantId": item.variantId },
+        { $inc: { "variants.$.stock": item.quantity } },
+        { session },
+      );
+      if (result.modifiedCount !== 1) throw new Error("Unable to restore inventory");
     }
-
-  order.orderStatus = "cancelled";
-  order.cancellationReason = reason || "Cancelled by user/owner";
-  const updated = await order.save();
+    return cancelled;
+  });
+  if (!updated) {
+    return res.status(409).json({ success: false, message: "Order changed. Please refresh." });
+  }
 
   const populatedOrder = await Order.findById(updated._id).populate(
     "customer",

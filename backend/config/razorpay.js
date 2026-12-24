@@ -1,9 +1,5 @@
-// config/razorpay.js
 const Razorpay = require('razorpay');
 
-const razorpayInstance = new Razorpay({
-  key_id: process.env.RAZORPAY_KEY_ID || 'rzp_test_placeholder',
-  key_secret: process.env.RAZORPAY_KEY_SECRET || 'secret_placeholder'
-});
-
-module.exports = razorpayInstance;
+const { RAZORPAY_KEY_ID: key_id, RAZORPAY_KEY_SECRET: key_secret } = process.env;
+// Missing gateway configuration must leave COD available.
+module.exports = key_id?.trim() && key_secret?.trim() ? new Razorpay({ key_id, key_secret }) : null;

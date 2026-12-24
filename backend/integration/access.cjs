@@ -1,0 +1,146 @@
+// Run with AUTH_TEST_PORT set to a disposable local MongoDB replica set port.
+// Only a randomly named database on loopback is used. Never read MONGODB_URI.
+const assert = require('node:assert/strict');
+const { test } = require('node:test');
+const { once } = require('node:events');
+const { randomBytes, createHmac } = require('node:crypto');
+const mongoose = require('mongoose');
+const secret = () => randomBytes(32).toString('hex');
+
+test('authorization and atomic order changes with local MongoDB', async t => {
+  const port = Number(process.env.AUTH_TEST_PORT);
+  assert.ok(Number.isInteger(port) && port > 0 && port < 65536, 'Set AUTH_TEST_PORT');
+  const dbName = 'auth_test_' + randomBytes(12).toString('hex');
+  await mongoose.connect('mongodb://127.0.0.1:' + port + '/' + dbName, {
+    directConnection: true, serverSelectionTimeoutMS: 3000,
+  });
+  t.after(async () => {
+    try {
+      if (mongoose.connection.name === dbName) await mongoose.connection.dropDatabase();
+    } finally { await mongoose.disconnect(); }
+  });
+  Object.assign(process.env, {
+    JWT_SECRET: secret(), OWNER_REGISTER_SECRET: secret(),
+    RAZORPAY_KEY_ID: 'fixture', RAZORPAY_KEY_SECRET: secret(),
+  });
+  const User = require('../models/User');
+  const Product = require('../models/Product');
+  const Order = require('../models/Order');
+  const emails = require('../services/emailService');
+  for (const action of Object.keys(emails)) t.mock.method(emails, action, async () => {});
+  const alerts = t.mock.method(require('../services/notificationService'), 'dispatchOrderConfirmationAlerts', () => {});
+  const gateway = t.mock.method(require('../config/razorpay').orders, 'create', async options =>
+    ({ ...options, id: 'order_' + randomBytes(8).toString('hex') }));
+  await Promise.all([User.init(), Product.init(), Order.init()]);
+  const server = require('../app').listen(0, '127.0.0.1');
+  t.after(() => server.close());
+  await once(server, 'listening');
+  const base = 'http://127.0.0.1:' + server.address().port + '/api';
+  async function request(path, token, body, expected = 200, method = body ? 'POST' : 'GET') {
+    const headers = { 'Content-Type': 'application/json' };
+    if (token) headers.Authorization = 'Bearer ' + token;
+    const res = await fetch(base + path, { method, headers, body: JSON.stringify(body) });
+    const result = await res.json();
+    if (expected) assert.equal(res.status, expected, path + ' returned ' + res.status + ' ' + result.message);
+    return { ...result, status: res.status };
+  }
+
+  const password = secret();
+  const register = (name, owner = false) => request('/auth/register', null, {
+    name, email: name + '@example.test', password,
+    ...(owner && { role: 'owner', ownerPasscode: process.env.OWNER_REGISTER_SECRET }),
+  }, null);
+  const owners = await Promise.all([register('first', true), register('second', true)]);
+  assert.deepEqual(owners.map(r => r.status).sort(), [201, 409]);
+  const owner = owners.find(r => r.status === 201);
+  const buyer = await register('buyer');
+  const other = await register('other');
+  assert.equal(buyer.status, 201);
+  assert.equal(other.status, 201);
+  assert.equal(await User.countDocuments({ role: 'owner' }), 1);
+  const stored = await User.findById(buyer.user.id).select('+password');
+  assert.notEqual(stored.password, password);
+  const login = { email: ' BUYER@example.test ', password };
+  await request('/auth/login', null, { ...login, password: secret() }, 401);
+  const signedIn = await request('/auth/login', null, login);
+  assert.equal(signedIn.user.id, buyer.user.id);
+  assert.equal(signedIn.user.password, undefined);
+  await request('/orders', buyer.token, undefined, 403);
+  await request('/orders', owner.token);
+
+  const product = await Product.create(require('../data/catalog.json')[0]);
+  const variant = product.variants[0];
+  const readStock = async () => (await Product.findById(product._id)).variants[0].stock;
+  const place = async (paymentMethod, method = 'pickup') => (await request('/orders', buyer.token, {
+    items: [{ productId: product.id, variantId: variant.variantId, quantity: 1 }], paymentMethod,
+    fulfillment: { method, timeSlot: 'morning_10_13', deliveryDate: '2099-06-15' },
+  }, 201)).data._id;
+  const a = await place('card');
+  const b = await place('online_upi');
+  const status = (id, update, expected = 200) =>
+    request('/orders/' + id + '/status', owner.token, update, expected, 'PUT');
+  const cancel = (id, who, expected) =>
+    request('/orders/' + id + '/cancel', who.token, {}, expected, 'PUT');
+  const begin = (id, who, expected) =>
+    request('/payments/create-order', who.token, { orderId: id }, expected);
+  const verify = (data, who, expected) => request('/payments/verify', who.token, data, expected);
+  await request('/orders/' + a, other.token, undefined, 403);
+  await cancel(a, other, 403);
+  await begin(a, other, 403);
+  assert.equal(gateway.mock.callCount(), 0);
+  await status(a, { paymentStatus: 'paid' }, 403);
+  await status(a, { orderStatus: 'confirmed' }, 409);
+  const gatewayId = (await begin(a, buyer)).data.razorpayOrderId;
+  assert.equal((await begin(a, buyer)).data.razorpayOrderId, gatewayId);
+  assert.equal(gateway.mock.callCount(), 1);
+  await begin(b, buyer);
+  const payment = {
+    internalOrderId: a, razorpay_order_id: gatewayId, razorpay_payment_id: 'pay_test',
+    razorpay_signature: createHmac('sha256', process.env.RAZORPAY_KEY_SECRET)
+      .update(gatewayId + '|pay_test').digest('hex'),
+  };
+  await verify(payment, other, 403);
+  await verify({ ...payment, internalOrderId: b }, buyer, 400);
+  await verify({ ...payment, razorpay_signature: '0'.repeat(64) }, buyer, 400);
+  assert.equal((await Order.findById(a)).payment.status, 'pending');
+  assert.equal((await Order.findById(b)).payment.status, 'pending');
+  const paid = await verify(payment, buyer);
+  assert.equal(paid.data.payment.method, 'card');
+  assert.equal(paid.data.payment.status, 'paid');
+  await verify(payment, buyer);
+  assert.equal(alerts.mock.callCount(), 1);
+
+  await status(a, { orderStatus: 'cancelled' }, 400);
+  await status(a, { orderStatus: 'in_kitchen' });
+  await cancel(a, owner, 400);
+  await status(a, { orderStatus: 'confirmed' }, 400);
+  await status(a, { orderStatus: 'out_for_delivery' }, 400);
+  await status(a, { orderStatus: 'ready_for_pickup' });
+  await cancel(a, buyer, 400);
+  await status(a, { orderStatus: 'delivered' });
+  const before = await readStock();
+  const results = await Promise.all([cancel(b, owner, null), cancel(b, buyer, null)]);
+  assert.equal(results.filter(r => r.status === 200).length, 1);
+  assert.ok(results.every(r => [200, 400, 409].includes(r.status)));
+  await cancel(b, owner, 400);
+  assert.equal(await readStock(), before + 1);
+  const cod = await place('cod', 'delivery');
+  await begin(cod, buyer, 409);
+  await status(cod, { orderStatus: 'confirmed' });
+  await status(cod, { orderStatus: 'in_kitchen' });
+  await status(cod, { orderStatus: 'out_for_delivery' });
+  await status(cod, { orderStatus: 'delivered', paymentStatus: 'paid' });
+
+  const incomplete = await place('cod');
+  const broken = await Order.findById(incomplete);
+  broken.items.push({ ...broken.items[0].toObject(), variantId: 'missing' });
+  await broken.save();
+  const previousStock = await readStock();
+  await cancel(incomplete, owner, 500);
+  assert.equal(await readStock(), previousStock);
+  assert.equal((await Order.findById(incomplete)).orderStatus, 'placed');
+  await User.updateOne({ _id: owner.user.id }, { role: 'customer' });
+  await request('/orders', owner.token, undefined, 401);
+  await User.deleteOne({ _id: buyer.user.id });
+  await request('/auth/me', buyer.token, undefined, 401);
+});

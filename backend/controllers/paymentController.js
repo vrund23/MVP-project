@@ -1,128 +1,113 @@
-// controllers/paymentController.js
-const crypto = require('crypto');
+const crypto = require('node:crypto');
 const razorpay = require('../config/razorpay');
 const Order = require('../models/Order');
 const { dispatchOrderConfirmationAlerts } = require('../services/notificationService');
 
-// @desc    Initiate Razorpay checkout order
-// @route   POST /api/payments/create-order
-// @access  Private (Customer & Owner)
-exports.createRazorpayOrder = async (req, res) => {
-  const { orderId } = req.body;
+function fail(res, status, message) {
+  return res.status(status).json({ success: false, message });
+}
 
-  if (typeof orderId !== 'string' || !orderId.trim()) {
-    return res.status(400).json({
-      success: false,
-      message: 'Order ID is required to initiate payment.'
-    });
+// Both payment endpoints require the buyer or the current owner.
+async function authorizedOrder(req, res, id) {
+  if (typeof id !== 'string' || !/^[a-f0-9]{24}$/i.test(id)) {
+    fail(res, 400, 'A valid order ID is required.');
+    return null;
   }
-
-  const order = await Order.findById(orderId);
-
+  const order = await Order.findById(id);
   if (!order) {
-    return res.status(404).json({
-      success: false,
-      message: 'Order not found.'
-    });
+    fail(res, 404, 'Order not found.');
+    return null;
   }
-
-  // Ownership Authorization
-  if (req.user.role !== 'owner' && order.customer.toString() !== req.user.id) {
-    return res.status(403).json({
-      success: false,
-      message: 'Unauthorized access to this order.'
-    });
+  if (req.user.role !== 'owner' && String(order.customer) !== req.user.id) {
+    fail(res, 403, 'Permission denied.');
+    return null;
   }
-
-  if (order.payment.status === 'paid') {
-    return res.status(400).json({
-      success: false,
-      message: 'This order is already paid.'
-    });
+  if (!razorpay) {
+    fail(res, 503, 'Online payment is unavailable.');
+    return null;
   }
+  return order;
+}
 
-  // Razorpay processes INR in paise (₹1 = 100 paise)
-  const amountInPaise = Math.round(order.pricing.totalAmount * 100);
+function pendingPayment(order) {
+  return ['online_upi', 'card'].includes(order.payment.method) &&
+    order.payment.status === 'pending' && ['placed', 'confirmed'].includes(order.orderStatus);
+}
 
-  const options = {
-    amount: amountInPaise,
-    currency: 'INR',
-    receipt: `rcpt_${order._id.toString().slice(-8)}`,
-    notes: {
-      orderId: order._id.toString(),
-      customerEmail: req.user.email
-    }
+// Recheck eligibility at write time, including races with cancellation and callbacks.
+function paymentFilter(order) {
+  return {
+    _id: order._id, customer: order.customer, orderStatus: order.orderStatus,
+    'payment.method': order.payment.method, 'payment.status': 'pending',
+    'pricing.totalAmount': order.pricing.totalAmount,
   };
+}
 
-  const razorpayOrder = await razorpay.orders.create(options);
+exports.createRazorpayOrder = async (req, res) => {
+  const order = await authorizedOrder(req, res, req.body.orderId);
+  if (!order) return;
+  if (!pendingPayment(order)) return fail(res, 409, 'This order cannot accept online payment.');
 
-  res.status(200).json({
+  const amount = Math.round(order.pricing.totalAmount * 100);
+  let gatewayId = order.payment.razorpayOrderId;
+  if (!gatewayId) {
+    const gateway = await razorpay.orders.create({
+      amount, currency: 'INR', receipt: 'rcpt_' + order._id,
+      notes: { orderId: String(order._id) },
+    });
+    if (!gateway.id || Number(gateway.amount) !== amount || gateway.currency !== 'INR') {
+      return fail(res, 502, 'Unexpected payment gateway response.');
+    }
+    gatewayId = gateway.id;
+    // A retry reuses the saved ID. Never overwrite another checkout in progress.
+    const result = await Order.updateOne(
+      { ...paymentFilter(order), 'payment.razorpayOrderId': null },
+      { $set: { 'payment.razorpayOrderId': gatewayId } },
+    );
+    if (result.modifiedCount !== 1) return fail(res, 409, 'Order changed. Please retry checkout.');
+  }
+  res.json({
     success: true,
     data: {
-      razorpayOrderId: razorpayOrder.id,
-      amount: razorpayOrder.amount,
-      currency: razorpayOrder.currency,
-      keyId: process.env.RAZORPAY_KEY_ID,
-      internalOrderId: order._id
-    }
+      razorpayOrderId: gatewayId, amount, currency: 'INR',
+      keyId: process.env.RAZORPAY_KEY_ID, internalOrderId: order._id,
+    },
   });
 };
 
-// @desc    Verify payment cryptographic signature
-// @route   POST /api/payments/verify
-// @access  Private (Customer & Owner)
 exports.verifyPayment = async (req, res) => {
-  const {
-    internalOrderId,
-    razorpay_order_id,
-    razorpay_payment_id,
-    razorpay_signature
-  } = req.body;
+  const { internalOrderId, razorpay_order_id, razorpay_payment_id, razorpay_signature } = req.body;
+  if (![razorpay_order_id, razorpay_payment_id, razorpay_signature].every(v => typeof v === 'string' && v.trim())) {
+    return fail(res, 400, 'Incomplete payment verification parameters.');
+  }
+  const order = await authorizedOrder(req, res, internalOrderId);
+  if (!order) return;
 
-  const fields = [internalOrderId, razorpay_order_id, razorpay_payment_id, razorpay_signature];
-  if (!fields.every(value => typeof value === 'string' && value.trim().length > 0)) {
-    return res.status(400).json({
-      success: false,
-      message: 'Incomplete payment verification parameters.'
-    });
+  // Use the server's original Razorpay order ID, never a replacement from the browser.
+  const gatewayId = order.payment.razorpayOrderId;
+  if (!gatewayId || gatewayId !== razorpay_order_id || !/^[0-9a-f]{64}$/i.test(razorpay_signature)) {
+    return fail(res, 400, 'Payment verification failed.');
+  }
+  const expected = crypto.createHmac('sha256', process.env.RAZORPAY_KEY_SECRET)
+    .update(gatewayId + '|' + razorpay_payment_id).digest();
+  if (!crypto.timingSafeEqual(expected, Buffer.from(razorpay_signature, 'hex'))) {
+    return fail(res, 400, 'Payment verification failed.');
   }
 
-  // Mathematical HMAC SHA-256 Signature Verification:
-  // signature = HMAC-SHA256(razorpay_order_id + "|" + razorpay_payment_id, key_secret)
-  const generatedSignature = crypto
-    .createHmac('sha256', process.env.RAZORPAY_KEY_SECRET)
-    .update(`${razorpay_order_id}|${razorpay_payment_id}`)
-    .digest('hex');
-
-  const isSignatureValid = generatedSignature === razorpay_signature;
-
-  if (!isSignatureValid) {
-    return res.status(400).json({
-      success: false,
-      message: 'Payment verification failed: Invalid cryptographic signature.'
-    });
+  if (order.payment.status === 'paid' && order.payment.transactionId === razorpay_payment_id) {
+    return res.json({ success: true, message: 'Payment already verified.', data: order });
   }
-
-  // Update internal Order record
-  const order = await Order.findById(internalOrderId);
-  if (!order) {
-    return res.status(404).json({
-      success: false,
-      message: 'Associated order not found.'
-    });
-  }
-
-  order.payment.status = 'paid';
-  order.payment.transactionId = razorpay_payment_id;
-  order.payment.method = 'online_upi';
-  order.orderStatus = 'confirmed'; // Automatically advance status to confirmed upon successful payment
-
-  const updatedOrder = await order.save();
-  dispatchOrderConfirmationAlerts(req.user.email, updatedOrder);
-
-  res.status(200).json({
-    success: true,
-    message: 'Payment verified successfully. Order confirmed.',
-    data: updatedOrder
-  });
+  if (!pendingPayment(order)) return fail(res, 409, 'Order is no longer payable.');
+  const updated = await Order.findOneAndUpdate(
+    { ...paymentFilter(order), 'payment.razorpayOrderId': gatewayId },
+    { $set: {
+      'payment.status': 'paid', 'payment.transactionId': razorpay_payment_id,
+      orderStatus: 'confirmed',
+    } },
+    { returnDocument: 'after', runValidators: true },
+  );
+  if (!updated) return fail(res, 409, 'Payment or order status has changed.');
+  // When the owner assists with checkout the receipt still goes to the buyer.
+  dispatchOrderConfirmationAlerts(String(updated.customer) === req.user.id ? req.user.email : null, updated);
+  res.json({ success: true, message: 'Payment verified successfully. Order confirmed.', data: updated });
 };

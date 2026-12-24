@@ -1,5 +1,7 @@
 const path = require("path");
 require("dotenv").config({ path: path.resolve(__dirname, ".env") });
+require("./config/auth").jwtSecret();
+const User = require("./models/User");
 const dns = require("dns");
 dns.setServers(["8.8.8.8", "8.8.4.4"]);
 const mongoose = require("mongoose");
@@ -14,6 +16,7 @@ mongoose
     serverSelectionTimeoutMS: 5000,
     socketTimeoutMS: 45000,
   })
+  .then(() => User.init()) // Wait for the unique owner index before accepting registrations.
   .then(() => {
     console.log("Connected to MongoDB Atlas");
     app.listen(PORT, () => {
@@ -29,5 +32,7 @@ mongoose
     });
   })
   .catch((err) => {
-    console.error("Database connection failure:", err.message);
+    console.error("Database connection or user index initialization failed:", err.name, err.code);
+    process.exitCode = 1;
+    return mongoose.disconnect();
   });

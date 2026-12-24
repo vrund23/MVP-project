@@ -15,8 +15,9 @@ const userSchema = new mongoose.Schema(
       unique: true,
       lowercase: true,
       trim: true,
+      maxlength: 254,
       match: [
-        /^\w+([\.-]?\w+)*@\w+([\.-]?\w+)*(\.\w{2,3})+$/,
+        /^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$/,
         'Please enter a valid email address'
       ]
     },
@@ -42,6 +43,11 @@ const userSchema = new mongoose.Schema(
     timestamps: true
   }
 );
+
+// Enforce one owner even when registrations arrive at the same time.
+userSchema.index({ role: 1 }, {
+  unique: true, partialFilterExpression: { role: 'owner' }, name: 'one_owner',
+});
 
 // 1. Password Hashing Hook: Automatically hashes password before saving to MongoDB
 userSchema.pre('save', async function () {

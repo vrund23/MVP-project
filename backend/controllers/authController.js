@@ -1,19 +1,6 @@
-// controllers/authController.js
-const jwt = require('jsonwebtoken');
+const { issueToken, jwtSecret, ownerRegistrationAllowed } = require('../config/auth');
 const User = require('../models/User');
 const { textFields } = require('../serialization');
-
-// Centralized Token Generator with Safety Fallback
-const generateToken = (userId, userRole) => {
-  // Uses environment variable, or falls back to a backup string to prevent runtime crash
-  const secretKey = process.env.JWT_SECRET || 'fallback_secret_m_chocolates_and_cakes_2026';
-  
-  return jwt.sign(
-    { id: userId, role: userRole },
-    secretKey,
-    { expiresIn: '30d' }
-  );
-};
 
 // @desc    Register new user
 // @route   POST /api/auth/register
@@ -32,34 +19,27 @@ exports.register = async (req, res) => {
     return res.status(400).json({ success: false, message: 'Invalid registration fields.' });
   }
 
+  if (!name.trim() || !email.trim() || (role !== undefined && !['customer', 'owner'].includes(role))) {
+    return res.status(400).json({ success: false, message: 'Invalid registration fields.' });
+  }
+  // bcrypt uses only the first 72 bytes. Keep existing accounts able to sign in.
+  if (Array.from(password.trim()).length < 12 || Buffer.byteLength(password) > 72) {
+    return res.status(400).json({
+      success: false, message: 'Use at least 12 characters and at most 72 UTF-8 bytes for your password.',
+    });
+  }
+  if (role === 'owner' && !ownerRegistrationAllowed(ownerPasscode)) {
+    return res.status(403).json({ success: false, message: 'Owner registration denied.' });
+  }
+  jwtSecret(); // Fail before creating an account if signing is unavailable.
+
   // Check if user already exists
-  const userExists = await User.findOne({ email: email.toLowerCase() });
+  const userExists = await User.findOne({ email: email.trim().toLowerCase() });
   if (userExists) {
     return res.status(409).json({
       success: false,
       message: 'An account with this email already exists.'
     });
-  }
-
-  let assignedRole = 'customer';
-
-  if (role === 'owner') {
-    const existingOwnerCount = await User.countDocuments({ role: 'owner' });
-    if (existingOwnerCount >= 1) {
-      return res.status(403).json({
-        success: false,
-        message: 'Registration rejected: An owner account is already registered.'
-      });
-    }
-
-    if (ownerPasscode !== (process.env.OWNER_REGISTER_SECRET || 'MonaBakerySecret2026!')) {
-      return res.status(403).json({
-        success: false,
-        message: 'Invalid owner registration passcode.'
-      });
-    }
-
-    assignedRole = 'owner';
   }
 
   // 1. Create User in MongoDB
@@ -72,7 +52,7 @@ exports.register = async (req, res) => {
   });
 
   // 2. Sign Token
-  const token = generateToken(user._id, user.role);
+  const token = issueToken(user);
 
   // 3. Send Success Response
   res.status(201).json({
@@ -120,7 +100,7 @@ exports.login = async (req, res) => {
   }
 
   // Sign Token
-  const token = generateToken(user._id, user.role);
+  const token = issueToken(user);
 
   res.status(200).json({
     success: true,
@@ -139,13 +119,7 @@ exports.login = async (req, res) => {
 // @route   GET /api/auth/me
 // @access  Private
 exports.getMe = async (req, res) => {
-  const user = await User.findById(req.user.id);
-  if (!user) {
-    return res.status(404).json({
-      success: false,
-      message: 'User not found.'
-    });
-  }
+  const user = req.user;
   // Keep _id for existing clients and expose the id field returned by login.
   res.status(200).json({
     success: true,
