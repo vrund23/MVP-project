@@ -19,8 +19,23 @@ const noBodyAuthHeaders = () => ({
 
 // ─── Unified Response Handler ────────────────────────────────────────────────
 const handleResponse = async (res) => {
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.message || 'Request failed');
+  if (res.status === 204) return null;
+  const type = res.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
+  let data;
+  if (type === 'application/json' || type?.endsWith('+json')) {
+    try {
+      data = await res.json();
+    } catch {
+      // Never display parser errors or a partial response body to the customer.
+    }
+  }
+  const isObject = data !== null && typeof data === 'object' && !Array.isArray(data);
+  if (!res.ok || !isObject) {
+    const message = !res.ok && typeof data?.message === 'string' && data.message.trim();
+    const error = new Error(message || `Unexpected server response (HTTP ${res.status}).`);
+    error.status = res.status;
+    throw error;
+  }
   return data;
 };
 

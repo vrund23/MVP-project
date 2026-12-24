@@ -617,22 +617,15 @@ function CatalogTab({ products, setProducts, loading }) {
       const formData = new FormData();
       formData.append('image', file);
       const res = await api.uploadImage(formData);
-      if (res && res.success && res.data && res.data.imageUrl) {
+      if (res?.success && typeof res.data?.imageUrl === 'string' && res.data.imageUrl.trim() &&
+          !/^data:/i.test(res.data.imageUrl.trim())) {
         updateVariant(index, 'imageUrl', res.data.imageUrl);
       } else {
         throw new Error(res?.message || 'Upload failed');
       }
     } catch (err) {
-      console.warn('Cloudinary upload endpoint error, fallback to local path or preview:', err.message);
-      // Fallback: Check if file name matches local image, or convert to data URL preview / public path
-      const localFallback = `/images/${file.name}`;
-      const reader = new FileReader();
-      reader.onload = (e) => {
-        // Use data URL so it displays and saves nicely even without Cloudinary active
-        const dataUrl = e.target.result;
-        updateVariant(index, 'imageUrl', dataUrl || localFallback);
-      };
-      reader.readAsDataURL(file);
+      // Keep the previous URL and keep image bytes out of the product JSON.
+      setFormError(err?.message || 'Image upload failed. Retry or enter an image URL.');
     } finally {
       setUploadingIdx(null);
     }
