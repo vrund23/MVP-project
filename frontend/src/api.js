@@ -6,6 +6,17 @@ const BASE_URL = (import.meta.env.VITE_API_URL || 'http://localhost:5000/api').r
 // ─── Token Helpers ──────────────────────────────────────────────────────────
 const getToken = () => localStorage.getItem('m_token');
 
+async function request(url, options) {
+  const authorization = options?.headers?.Authorization;
+  const response = await fetch(url, options);
+  // A delayed response from an earlier session must not sign out a new user.
+  if (response.status === 401 && authorization && authorization === `Bearer ${getToken()}`) {
+    localStorage.removeItem('m_token');
+    window.dispatchEvent(new Event('session-expired'));
+  }
+  return response;
+}
+
 /** Headers for requests WITH a JSON body (POST / PUT) */
 const authHeaders = () => ({
   'Content-Type': 'application/json',
@@ -52,7 +63,7 @@ export const api = {
   // ── Auth ──────────────────────────────────────────────────────────────────
   // POST /api/auth/register
   register: (payload) =>
-    fetch(`${BASE_URL}/auth/register`, {
+    request(`${BASE_URL}/auth/register`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
@@ -60,7 +71,7 @@ export const api = {
 
   // POST /api/auth/login  → { success, token, user: { id, name, email, role } }
   login: (payload) =>
-    fetch(`${BASE_URL}/auth/login`, {
+    request(`${BASE_URL}/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
@@ -68,37 +79,37 @@ export const api = {
 
   // GET /api/auth/me  (protected)
   getMe: () =>
-    fetch(`${BASE_URL}/auth/me`, { headers: noBodyAuthHeaders() }).then(handleResponse),
+    request(`${BASE_URL}/auth/me`, { headers: noBodyAuthHeaders() }).then(handleResponse),
 
 // ── Products ──────────────────────────────────────────────────────────────
   // GET /api/products?category=&subcategory=&badge=&search=
   // Returns { success, count, data: Product[] }
   getProducts: (params = {}) =>
-    fetch(`${BASE_URL}/products${qs(params)}`).then(handleResponse),
+    request(`${BASE_URL}/products${qs(params)}`).then(handleResponse),
 
   // GET /api/products/:id
   getProductById: (id) =>
-    fetch(`${BASE_URL}/products/${id}`).then(handleResponse),
+    request(`${BASE_URL}/products/${id}`).then(handleResponse),
 
   // POST /api/products  (owner only)
   createProduct: (payload) =>
-    fetch(`${BASE_URL}/products`, {
+    request(`${BASE_URL}/products`, {
       method: 'POST',
       headers: authHeaders(),
       body: JSON.stringify(payload),
     }).then(handleResponse),
 
-  // PUT /api/products/:id  (owner only)
+    // PUT /api/products/:id  (owner only)
   updateProduct: (id, payload) =>
-    fetch(`${BASE_URL}/products/${id}`, {
+    request(`${BASE_URL}/products/${id}`, {
       method: 'PUT',
       headers: authHeaders(),
       body: JSON.stringify(payload),
     }).then(handleResponse),
 
-    // DELETE /api/products/:id  → soft-delete (isAvailable: false)  (owner only)
+  // DELETE /api/products/:id  → soft-delete (isAvailable: false)  (owner only)
   deleteProduct: (id) =>
-    fetch(`${BASE_URL}/products/${id}`, {
+    request(`${BASE_URL}/products/${id}`, {
       method: 'DELETE',
       headers: noBodyAuthHeaders(),
     }).then(handleResponse),
@@ -108,7 +119,7 @@ export const api = {
   // Payload: { items:[{productId,variantId,quantity}], customizations, fulfillment, paymentMethod }
   // Returns { success, message, data: Order }
   createOrder: (payload) =>
-    fetch(`${BASE_URL}/orders`, {
+    request(`${BASE_URL}/orders`, {
       method: 'POST',
       headers: authHeaders(),
       body: JSON.stringify(payload),
@@ -117,27 +128,27 @@ export const api = {
   // GET /api/orders/my-orders  (authenticated customer)
   // Returns { success, count, data: Order[] }
   getMyOrders: () =>
-    fetch(`${BASE_URL}/orders/my-orders`, {
+    request(`${BASE_URL}/orders/my-orders`, {
       headers: noBodyAuthHeaders(),
     }).then(handleResponse),
 
-    // GET /api/orders/:id  (owner OR the order's customer)
+  // GET /api/orders/:id  (owner OR the order's customer)
   getOrderById: (id) =>
-    fetch(`${BASE_URL}/orders/${id}`, {
+    request(`${BASE_URL}/orders/${id}`, {
       headers: noBodyAuthHeaders(),
     }).then(handleResponse),
 
-  // GET /api/orders?status=&date=  (owner only)
+    // GET /api/orders?status=&date=  (owner only)
   // Returns { success, count, data: Order[] } — customer is populated
   getAllOrders: (params = {}) =>
-    fetch(`${BASE_URL}/orders${qs(params)}`, {
+    request(`${BASE_URL}/orders${qs(params)}`, {
       headers: noBodyAuthHeaders(),
     }).then(handleResponse),
 
   // PUT /api/orders/:id/status  (owner only)
   // Body: { orderStatus?, paymentStatus? }
   updateOrderStatus: (id, orderStatus, paymentStatus) =>
-    fetch(`${BASE_URL}/orders/${id}/status`, {
+    request(`${BASE_URL}/orders/${id}/status`, {
       method: 'PUT',
       headers: authHeaders(),
       body: JSON.stringify(
@@ -150,7 +161,7 @@ export const api = {
     // PUT /api/orders/:id/cancel  (owner or customer, only before in_kitchen)
   // Body: { reason? }
   cancelOrder: (id, reason) =>
-    fetch(`${BASE_URL}/orders/${id}/cancel`, {
+    request(`${BASE_URL}/orders/${id}/cancel`, {
       method: 'PUT',
       headers: authHeaders(),
       body: JSON.stringify({ reason }),
@@ -159,7 +170,7 @@ export const api = {
   // ── Payments ──────────────────────────────────────────────────────────────
   // POST /api/payments/create-order  (authenticated)
   createRazorpayOrder: (orderId) =>
-    fetch(`${BASE_URL}/payments/create-order`, {
+    request(`${BASE_URL}/payments/create-order`, {
       method: 'POST',
       headers: authHeaders(),
       body: JSON.stringify({ orderId }),
@@ -167,7 +178,7 @@ export const api = {
 
   // POST /api/payments/verify  (authenticated)
   verifyPayment: (payload) =>
-    fetch(`${BASE_URL}/payments/verify`, {
+    request(`${BASE_URL}/payments/verify`, {
       method: 'POST',
       headers: authHeaders(),
       body: JSON.stringify(payload),
@@ -176,7 +187,7 @@ export const api = {
     // ── Uploads (owner only) ──────────────────────────────────────────────────
   // POST /api/upload/single  — multipart/form-data with field "image"
   uploadImage: (formData) =>
-    fetch(`${BASE_URL}/upload/single`, {
+    request(`${BASE_URL}/upload/single`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${getToken()}` }, // no Content-Type: browser sets multipart boundary
       body: formData,
@@ -184,7 +195,7 @@ export const api = {
 
   // DELETE /api/upload/:publicId  (owner only)
   deleteImage: (publicId) =>
-    fetch(`${BASE_URL}/upload/${encodeURIComponent(publicId)}`, {
+    request(`${BASE_URL}/upload/${encodeURIComponent(publicId)}`, {
       method: 'DELETE',
       headers: noBodyAuthHeaders(),
     }).then(handleResponse),

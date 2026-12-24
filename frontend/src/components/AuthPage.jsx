@@ -69,9 +69,10 @@ export default function AuthPage({ onLoginSuccess }) {
         res = await api.login({ email: form.email, password: form.password });
       }
 
-      // ── Persist JWT token and user profile ──────────────────────────────
+      if (!res?.token || !res.user?.id || !['owner', 'customer'].includes(res.user.role)) {
+        throw new Error('Unable to start your session.');
+      }
       localStorage.setItem('m_token', res.token);
-      localStorage.setItem('m_user', JSON.stringify(res.user));
       onLoginSuccess(res.user);
     } catch (err) {
       setError(err.message);
@@ -181,9 +182,10 @@ export default function AuthPage({ onLoginSuccess }) {
             <div>
               <label style={labelStyle}>Password</label>
               <input required type="password" value={form.password} onChange={set('password')}
-                placeholder="••••••••" minLength={6}
+                placeholder="••••••••" minLength={mode === 'register' ? 12 : 6}
                 autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
                 style={inputStyle} />
+              {mode === 'register' && <small>Use at least 12 characters, up to 72 UTF-8 bytes.</small>}
             </div>
 
             {mode === 'register' && (
@@ -217,6 +219,7 @@ export default function AuthPage({ onLoginSuccess }) {
                 )}
               </>
             )}
+
 
             {/* CTA */}
             <button

@@ -1,5 +1,6 @@
 // frontend/src/App.jsx
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import api from './api';
 import AuthPage from './components/AuthPage';
 import OwnerView from './components/OwnerView';
 import CustomerView from './components/CustomerView';
@@ -15,32 +16,59 @@ const C = {
 };
 
 export default function App() {
-  // ── Restore session from localStorage on first render ──────────────────────
-  const [currentUser, setCurrentUser] = useState(() => {
-    try {
-      const saved = localStorage.getItem('m_user');
-      return saved ? JSON.parse(saved) : null;
-    } catch {
-      return null;
-    }
-  });
+  const [currentUser, setCurrentUser] = useState(null);
+  const [checking, setChecking] = useState(() => Boolean(localStorage.getItem('m_token')));
+  const [unavailable, setUnavailable] = useState(false);
 
-  const handleLoginSuccess = (user) => {
-    setCurrentUser(user);
-    localStorage.setItem('m_user', JSON.stringify(user));
-    // Note: token is already stored as 'm_token' by AuthPage
-  };
+   useEffect(() => {
+    let active = true;
+    const token = localStorage.getItem('m_token');
+    localStorage.removeItem('m_user'); // Retire the old cached role and profile.
+    const clear = () => {
+      setCurrentUser(null);
+      setUnavailable(false);
+      setChecking(false);
+    };
+    const sync = event => {
+      if (event.key === 'm_token' || event.key === null) window.location.reload();
+    };
+    window.addEventListener('session-expired', clear);
+    window.addEventListener('storage', sync);
+    if (token) {
+      api.getMe().then(({ user }) => {
+        if (active && token === localStorage.getItem('m_token')) setCurrentUser(user);
+      }).catch(error => {
+        if (active && error.status !== 401) setUnavailable(true);
+      }).finally(() => { if (active) setChecking(false); });
+    }
+    return () => {
+      active = false;
+      window.removeEventListener('session-expired', clear);
+      window.removeEventListener('storage', sync);
+    };
+  }, []);
 
   const handleLogout = () => {
-    setCurrentUser(null);
-    // Clear both the user object AND the JWT token
-    localStorage.removeItem('m_user');
     localStorage.removeItem('m_token');
+    setCurrentUser(null);
+    setUnavailable(false);
   };
+
+  if (checking || unavailable) {
+    return (
+      <main style={{ background: '#FAF7F2', color: C.headerBg, minHeight: '100vh', padding: 48 }}>
+        <p role="status">{checking ? 'Checking your session…' : 'Unable to check your session.'}</p>
+        {unavailable && <>
+          <button onClick={() => window.location.reload()}>Retry</button>
+          <button onClick={handleLogout}>Sign Out</button>
+        </>}
+      </main>
+    );
+  }
 
   // ── Unauthenticated ─────────────────────────────────────────────────────────
   if (!currentUser) {
-    return <AuthPage onLoginSuccess={handleLoginSuccess} />;
+    return <AuthPage onLoginSuccess={setCurrentUser} />;
   }
 
   const isOwner = currentUser.role === 'owner';

@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import api from '../api';
+import ConfirmAction from './ConfirmAction';
 
 // ─── Brand Tokens ────────────────────────────────────────────────────────────
 const C = {
@@ -214,6 +215,7 @@ export default function CustomerView({ user }) {
   const [cart, setCart] = useState([]);
 
   // Orders
+  const [cancelId, setCancelId] = useState(null);
   const [orders, setOrders]         = useState([]);
   const [ordLoading, setOrdLoading] = useState(false);
 
@@ -455,15 +457,9 @@ export default function CustomerView({ user }) {
   };
 
   // ── Cancel order ────────────────────────────────────────────────────────────
-  const handleCancelOrder = async (orderId) => {
-    try {
-      const res = await api.cancelOrder(orderId, 'Cancelled by customer');
-      if (res.success) {
-        setOrders(prev => prev.map(o => o._id === orderId ? res.data : o));
-      }
-    } catch (e) {
-      // silent
-    }
+  const handleCancelOrder = async () => {
+    const { data } = await api.cancelOrder(cancelId, 'Cancelled by customer');
+    setOrders(prev => prev.map(order => order._id === cancelId ? data : order));
   };
 
   // ── Styles ──────────────────────────────────────────────────────────────────
@@ -520,6 +516,12 @@ export default function CustomerView({ user }) {
   return (
     <div style={{ minHeight: '100vh', background: C.canvas, fontFamily: "'Segoe UI', system-ui, sans-serif" }}>
 
+      {cancelId && (
+        <ConfirmAction title="Cancel order?" action="Confirm cancellation"
+          onDismiss={() => setCancelId(null)} onConfirm={handleCancelOrder}>
+          Cancel order #{cancelId.slice(-8).toUpperCase()}? This cannot be undone.
+        </ConfirmAction>
+      )}
       {/* ── Navigation ── */}
       <div style={tabBarStyle}>
         {tabs.map(tab => {

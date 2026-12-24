@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import api from '../api';
+import ConfirmAction from './ConfirmAction';
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
@@ -55,7 +56,9 @@ const COLORS = {
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
-function getNextStatus(current) {
+function getNextStatus(current, method) {
+  if (current === 'in_kitchen') return method === 'pickup' ? 'ready_for_pickup' : 'out_for_delivery';
+  if (current === 'ready_for_pickup') return 'delivered';
   const idx = STATUS_SEQUENCE.indexOf(current);
   if (idx === -1 || idx === STATUS_SEQUENCE.length - 1) return null;
   return STATUS_SEQUENCE[idx + 1];
@@ -158,7 +161,8 @@ function StatusBadge({ status }) {
 function OrderCard({ order, onStatusAdvance, onCancel, updating }) {
   const { _id, customer, orderStatus, pricing, payment, fulfillment, customizations, items, createdAt } = order;
 
-  const nextStatus = getNextStatus(orderStatus);
+  const nextStatus = getNextStatus(orderStatus, fulfillment?.method);
+  const unpaidOnline = payment?.method !== 'cod' && payment?.status !== 'paid';
   const canCancel = orderStatus === 'placed' || orderStatus === 'confirmed';
   const isDelivered = orderStatus === 'delivered';
   const isCancelled = orderStatus === 'cancelled';
@@ -292,7 +296,8 @@ function OrderCard({ order, onStatusAdvance, onCancel, updating }) {
 
         {/* Actions */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', paddingTop: 4 }}>
-          {!isDelivered && !isCancelled && nextStatus && (
+          {unpaidOnline && !isCancelled && !isDelivered && <span>Awaiting online payment</span>}
+          {!unpaidOnline && !isDelivered && !isCancelled && nextStatus && (
             <button
               disabled={updating}
               onClick={() => onStatusAdvance(order, nextStatus)}
@@ -435,6 +440,7 @@ function DashboardTab({ orders, products, loading }) {
 // ─── Tab: Live Orders ─────────────────────────────────────────────────────────
 
 function LiveOrdersTab({ orders, setOrders, loading }) {
+  const [cancelling, setCancelling] = useState(null);
   const [statusFilter, setStatusFilter] = useState('all');
   const [statusUpdating, setStatusUpdating] = useState({});
 
@@ -470,50 +476,9 @@ function LiveOrdersTab({ orders, setOrders, loading }) {
       });
   };
 
-  const handleCancel = (order) => {
-    let confirmed = true;
-    try {
-      confirmed = window.confirm(
-        `Cancel order #${order._id?.slice(-8).toUpperCase()} for ${order.customer?.name || 'Customer'}? This cannot be undone.`
-      );
-    } catch {
-      confirmed = true; // Fallback if confirm() is blocked in the preview environment
-    }
-    if (!confirmed) return;
-
-    let reason = 'Cancelled by owner';
-    try {
-      const inputReason = window.prompt('Enter cancellation reason (owner):');
-      if (inputReason === null) return; // Abort if owner clicked "Cancel" on the prompt box
-      if (inputReason.trim()) {
-        reason = inputReason.trim();
-      }
-    } catch {
-      // Fallback when the environment throws "prompt() is not supported."
-      reason = 'Cancelled by owner';
-    }
-
-    const id = order._id;
-
-    setStatusUpdating(prev => ({ ...prev, [id]: true }));
-    setOrders(prev =>
-      prev.map(o =>
-        o._id === id ? { ...o, orderStatus: 'cancelled', cancellationReason: reason } : o
-      )
-    );
-
-    api.cancelOrder(id, reason)
-      .then(res => {
-        if (res?.data) {
-          setOrders(prev => prev.map(o => (o._id === id ? res.data : o)));
-        }
-      })
-      .catch(() => {
-        setOrders(prev => prev.map(o => (o._id === id ? order : o)));
-      })
-      .finally(() => {
-        setStatusUpdating(prev => ({ ...prev, [id]: false }));
-      });
+  const handleCancel = async reason => {
+    const { data } = await api.cancelOrder(cancelling._id, reason || 'Cancelled by owner');
+    setOrders(prev => prev.map(order => order._id === cancelling._id ? data : order));
   };
 
   const allStatuses = [...STATUS_SEQUENCE, 'cancelled'];
@@ -528,6 +493,13 @@ function LiveOrdersTab({ orders, setOrders, loading }) {
 
   return (
     <div>
+    {cancelling && (
+        <ConfirmAction title="Cancel order?" action="Confirm cancellation" allowReason
+          onDismiss={() => setCancelling(null)} onConfirm={handleCancel}>
+          Cancel order #{cancelling._id.slice(-8).toUpperCase()} for {cancelling.customer?.name || 'this customer'}?
+          {' '}This cannot be undone.
+        </ConfirmAction>
+      )}
       {/* Filter bar */}
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 20, flexWrap: 'wrap', gap: 10 }}>
         <h3 style={{ margin: 0, color: COLORS.dark, fontSize: 18, fontWeight: 700 }}>
@@ -590,6 +562,7 @@ function LiveOrdersTab({ orders, setOrders, loading }) {
 
 function CatalogTab({ products, setProducts, loading }) {
   const [showForm, setShowForm] = useState(false);
+  const [hiding, setHiding] = useState(null);
   const [productForm, setProductForm] = useState(makeEmptyForm());
   const [formLoading, setFormLoading] = useState(false);
   const [formSuccess, setFormSuccess] = useState('');
@@ -703,14 +676,9 @@ function CatalogTab({ products, setProducts, loading }) {
     }
   };
 
-  const handleHide = (productId) => {
-    api.deleteProduct(productId)
-      .then(() => {
-        setProducts(prev => prev.filter(p => p._id !== productId));
-      })
-      .catch(err => {
-        alert('Failed to hide product: ' + (err?.message || 'Unknown error'));
-      });
+  const handleHide = async () => {
+    await api.deleteProduct(hiding._id);
+    setProducts(prev => prev.filter(p => p._id !== hiding._id));
   };
 
   if (loading) {
@@ -723,6 +691,12 @@ function CatalogTab({ products, setProducts, loading }) {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+      {hiding && (
+        <ConfirmAction title="Hide product?" action="Hide product"
+          onDismiss={() => setHiding(null)} onConfirm={handleHide}>
+          Hide “{hiding.title}” from the storefront?
+        </ConfirmAction>
+      )}
       {/* Top bar */}
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
         <h3 style={{ margin: 0, color: COLORS.dark, fontSize: 18, fontWeight: 700 }}>
@@ -1282,11 +1256,7 @@ function CatalogTab({ products, setProducts, loading }) {
                   <td style={{ padding: '14px 16px', verticalAlign: 'top' }}>
                     {product.isAvailable && (
                       <button
-                        onClick={() => {
-                          if (window.confirm(`Hide "${product.title}"? It won't appear in the catalog.`)) {
-                            handleHide(product._id);
-                          }
-                        }}
+                        onClick={() => setHiding(product)}
                         style={{
                           background: 'transparent',
                           color: '#C62828',
