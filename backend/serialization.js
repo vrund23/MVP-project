@@ -4,9 +4,13 @@
 const privateKeys = new Set(['__v', 'password', 'passwordHash', 'ownerPasscode', 'razorpay_signature']);
 const reservedKeys = new Set(['__proto__', 'constructor', 'prototype']);
 
+function unsafeKey(key) {
+  return reservedKeys.has(key) || key.startsWith('$') || key.includes('.');
+}
+
 function readJson(key, value) {
   // Reject invalid fields instead of silently dropping part of a submitted record.
-  if (reservedKeys.has(key) || key.startsWith('$') || key.includes('.')) {
+  if (unsafeKey(key)) {
     throw new SyntaxError('Unsupported JSON field');
   }
   // A valid JSON exponent can overflow JavaScript's number range.
@@ -47,4 +51,4 @@ function parseDeliveryDate(value) {
   return Number.isFinite(date.getTime()) ? date : null;
 }
 
-module.exports = { readJson, writeJson, isObject, textFields, parseDeliveryDate };
+module.exports = { unsafeKey, readJson, writeJson, isObject, textFields, parseDeliveryDate };

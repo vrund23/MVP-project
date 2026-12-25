@@ -7,13 +7,20 @@ const dietaryTags = Product.schema.path("dietaryTags").getEmbeddedSchemaType().e
 
 const publicCache = "public, max-age=300, stale-while-revalidate=60";
 
+function sendCatalog(res, payload) {
+  // A shared cache must not replay the requesting client's quota to other visitors.
+  res.removeHeader("RateLimit-Remaining");
+  res.removeHeader("RateLimit-Reset");
+  return res.set("Cache-Control", publicCache).status(200).json(payload);
+}
+
 exports.getProducts = async (req, res) => {
-  const { category, subcategory, badge, search } = req.query;
-  // HPP keeps repeated parameters either as arrays or in queryPolluted.
+  const query = req.query;
+  const { category, subcategory, badge, search } = query;
   for (const key of ["category", "subcategory", "badge", "search"]) {
-    const value = req.query[key];
+    const value = query[key];
     if (value === undefined) continue;
-    if (req.queryPolluted?.[key] || typeof value !== "string" || !value.trim() || value.includes("\0")) {
+    if (typeof value !== "string" || !value.trim() || value.includes("\0")) {
       return res.status(400).json({ success: false, message: `Specify one nonempty ${key} value.` });
     }
   }
@@ -39,7 +46,7 @@ exports.getProducts = async (req, res) => {
 
   const products = await Product.find(filter).select('title category subcategory badge description dietaryTags leadTimeHours isAvailable shelfLife variants').sort({ createdAt: -1 }).lean();
 
-  res.set("Cache-Control", publicCache).status(200).json({
+  sendCatalog(res, {
     success: true,
     count: products.length,
     data: products,
@@ -56,7 +63,7 @@ exports.getProductById = async (req, res) => {
     });
   }
 
-  res.set("Cache-Control", publicCache).status(200).json({
+  sendCatalog(res, {
     success: true,
     data: product,
   });

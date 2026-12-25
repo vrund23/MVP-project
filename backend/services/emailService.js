@@ -85,10 +85,11 @@ const generateReceiptHtml = (order) => {
         <div style="background-color: #f7ede2; padding: 15px; border-radius: 6px; margin-top: 20px;">
           <h4 style="margin: 0 0 10px; color: #3b2314;">Fulfillment & Customization Details</h4>
           <p style="margin: 4px 0;"><strong>Method:</strong> ${(order.fulfillment?.method || 'delivery').toUpperCase()}</p>
+          <p style="margin: 4px 0;"><strong>Fulfillment Date:</strong> ${fulfillmentDate(order)}</p>
           <p style="margin: 4px 0;"><strong>Delivery Slot:</strong> ${formattedSlot}</p>
-          <p style="margin: 4px 0;"><strong>Cake Inscription:</strong> ${order.customizations?.cakeMessage || 'None'}</p>
-          <p style="margin: 4px 0;"><strong>Gift Card Note:</strong> ${order.customizations?.greetingCardMessage || 'None'}</p>
-          <p style="margin: 4px 0;"><strong>Dietary Note:</strong> ${order.customizations?.dietaryNote || 'Standard'}</p>
+          <p style="margin: 4px 0;"><strong>Cake Inscription:</strong> ${htmlText(order.customizations?.cakeMessage || 'None')}</p>
+          <p style="margin: 4px 0;"><strong>Gift Card Note:</strong> ${htmlText(order.customizations?.greetingCardMessage || 'None')}</p>
+          <p style="margin: 4px 0;"><strong>Dietary Note:</strong> ${htmlText(order.customizations?.dietaryNote || 'Standard')}</p>
         </div>
       </div>
     </div>

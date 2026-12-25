@@ -1,12 +1,33 @@
 'use strict';
 
+const express = require('express');
 const mongoose = require('mongoose');
+const { unsafeKey, readJson, isObject } = require('../serialization');
 
 function fail(res, status, message) {
   return res.status(status).json({ success: false, message });
 }
 
-// Run on JSON endpoints after access checks. Keep multipart uploads separate.
+// Express 5 returns a fresh query object from a getter. Read without mutating it.
+// All supported filters are flat and single-valued. Repeated names parse as arrays.
+function validateQuery(req, res, next) {
+  for (const [key, value] of Object.entries(req.query)) {
+    if (!key || unsafeKey(key) || /[\[\]\x00-\x1f]/.test(key) || typeof value !== 'string') {
+      return fail(res, 400, 'Use a single value for each query field and plain field names.');
+    }
+  }
+  next();
+}
+
+const parseJson = express.json({
+  limit: '10kb',
+  reviver: readJson,
+  verify(_req, _res, buffer) {
+    // Express otherwise treats an empty decompressed or chunked body as {}.
+    if (!buffer.length) throw Object.assign(new Error('Empty JSON body'), { type: 'entity.empty' });
+  },
+});
+
 function requireJson(req, res, next) {
   const isJson = req.is('application/json');
   if (isJson === null || req.get('Content-Length') === '0') {
@@ -20,6 +41,9 @@ function requireJson(req, res, next) {
   }
   next();
 }
+
+// Express flattens the pair at the existing requireJson position on each route.
+const requireJson = [parseJson, requireObject];
 
 // Register after the real handlers so Express can handle HEAD through GET.
 function methodNotAllowed(...methods) {
@@ -49,6 +73,9 @@ function handleError(err, req, res, next) {
   if (err.type === 'encoding.unsupported' || err.type === 'charset.unsupported') {
     return fail(res, 415, 'Unsupported request encoding.');
   }
+  if (err.type === 'entity.empty') {
+    return fail(res, 400, 'A JSON request body is required.');
+  }
   if (err.type === 'entity.parse.failed') {
     return fail(res, 400, 'Invalid JSON request body.');
   }
@@ -64,4 +91,4 @@ function handleError(err, req, res, next) {
   return fail(res, 500, 'Unable to complete your request. Please try again later.');
 }
 
-module.exports = { requireJson, methodNotAllowed, notFound, handleError };
+module.exports = { validateQuery, requireJson, methodNotAllowed, notFound, handleError };

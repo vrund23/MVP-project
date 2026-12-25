@@ -55,7 +55,7 @@ exports.register = async (req, res) => {
     email,
     password,
     phone: phone || '',
-    role: assignedRole
+    role: role ?? 'customer'
   });
 
   // 2. Sign Token

@@ -207,8 +207,7 @@ exports.getMyOrders = async (req, res) => {
   const page = Number(rawPage);
   const limit = Number(rawLimit);
   const skip = (page - 1) * limit;
-  if (req.queryPolluted?.page || req.queryPolluted?.limit ||
-      ![rawPage, rawLimit].every(value => typeof value === "string" && /^[1-9]\d*$/.test(value)) ||
+  if (![rawPage, rawLimit].every(value => typeof value === "string" && /^[1-9]\d*$/.test(value)) ||
       !Number.isSafeInteger(page) || limit > 50 || !Number.isSafeInteger(skip)) {
     return badRequest(res, "Use a positive whole page number and a limit from 1 to 50.");
   }
@@ -269,12 +268,12 @@ exports.getAllOrders = async (req, res) => {
   const { status, date } = req.query;
   const filter = {};
   if (status !== undefined) {
-    if (req.queryPolluted?.status || !orderStatuses.includes(status)) return badRequest(res, "Specify one valid order status.");
+     if (!orderStatuses.includes(status)) return badRequest(res, "Specify one valid order status.");
     filter.orderStatus = status;
   }
   if (date !== undefined) {
     const parsed = parseDeliveryDate(date);
-    if (req.queryPolluted?.date || !parsed || date.length !== 10) {
+    if (!parsed || date.length !== 10) {
       return badRequest(res, "Specify one valid calendar date as YYYY-MM-DD.");
     }
     const start = bakeryMidnight(parsed);
