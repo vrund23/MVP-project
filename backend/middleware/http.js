@@ -28,7 +28,7 @@ const parseJson = express.json({
   },
 });
 
-function requireJson(req, res, next) {
+function requireObject(req, res, next) {
   const isJson = req.is('application/json');
   if (isJson === null || req.get('Content-Length') === '0') {
     return fail(res, 400, 'A JSON request body is required.');
