@@ -67,7 +67,7 @@ function getNextStatus(current, method) {
 function formatDate(iso) {
   if (!iso) return '—';
   return new Date(iso).toLocaleDateString('en-IN', {
-    day: '2-digit', month: 'short', year: 'numeric',
+    timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric',
   });
 }
 
@@ -822,6 +822,7 @@ function CatalogTab({ products, setProducts, loading }) {
                 <input
                   type="number"
                   min={0}
+                  step="any"
                   value={productForm.leadTimeHours}
                   onChange={e => updateForm('leadTimeHours', e.target.value)}
                   style={inputStyle}
@@ -834,6 +835,7 @@ function CatalogTab({ products, setProducts, loading }) {
                     type="number"
                     min={0}
                     max={100}
+                    step="any"
                     value={productForm.cocoaPercentage}
                     onChange={e => updateForm('cocoaPercentage', e.target.value)}
                     placeholder="e.g. 72"
@@ -847,6 +849,7 @@ function CatalogTab({ products, setProducts, loading }) {
                   <input
                     type="number"
                     min={1}
+                    max={5}
                     value={productForm.cakeLevels}
                     onChange={e => updateForm('cakeLevels', e.target.value)}
                     placeholder="e.g. 2"
@@ -1011,6 +1014,7 @@ function CatalogTab({ products, setProducts, loading }) {
                         required
                         type="number"
                         min={0}
+                        step="0.01"
                         value={variant.price}
                         onChange={e => updateVariant(idx, 'price', e.target.value)}
                         placeholder="e.g. 1200"
@@ -1035,7 +1039,7 @@ function CatalogTab({ products, setProducts, loading }) {
                         <div style={{ flex: 1, minWidth: 200 }}>
                           <input
                             required
-                            type="text"
+                            type="url"
                             value={variant.imageUrl}
                             onChange={e => updateVariant(idx, 'imageUrl', e.target.value)}
                             placeholder="Image URL (or select file below)"
@@ -1062,13 +1066,13 @@ function CatalogTab({ products, setProducts, loading }) {
                             📁 {uploadingIdx === idx ? 'Uploading…' : 'Pick Local Image'}
                             <input
                               type="file"
-                              accept="image/*"
+                              accept="image/png,image/jpeg,image/webp"
                               disabled={uploadingIdx === idx}
                               style={{ display: 'none' }}
                               onChange={e => {
-                                if (e.target.files && e.target.files[0]) {
-                                  handleFileUpload(idx, e.target.files[0]);
-                                }
+                                const file = e.target.files?.[0];
+                                e.target.value = ''; // Allow a retry with the same file.
+                                if (file) handleFileUpload(idx, file);
                               }}
                             />
                           </label>

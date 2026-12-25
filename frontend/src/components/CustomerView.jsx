@@ -35,11 +35,12 @@ const TIME_SLOTS = [
   { value: 'evening_18_21',  label: 'Evening (6 PM – 9 PM)' },
 ];
 
-const today = new Date().toISOString().split('T')[0];
+const bakeryCalendar = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Kolkata' });
+const linePaise = item => Math.round(item.price * 100) * item.quantity;
 
 function fmtDate(iso) {
   if (!iso) return '—';
-  return new Date(iso).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+  return new Date(iso).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric' });
 }
 
 function fmtOrderId(id) {
@@ -313,9 +314,10 @@ export default function CustomerView({ user }) {
 
   const removeItem = (idx) => setCart(prev => prev.filter((_, i) => i !== idx));
 
-  const itemsTotal  = cart.reduce((s, i) => s + i.price * i.quantity, 0);
+  const itemsPaise = cart.reduce((sum, item) => sum + linePaise(item), 0);
+  const itemsTotal = itemsPaise / 100;
   const deliveryFee = fulfillMethod === 'delivery' ? 50 : 0;
-  const grandTotal  = itemsTotal + deliveryFee;
+  const grandTotal  = (itemsPaise + deliveryFee * 100) / 100;
   const cartCount   = cart.reduce((s, i) => s + i.quantity, 0);
 
   // ── Form reset helper ────────────────────────────────────────────────────────
@@ -397,8 +399,12 @@ export default function CustomerView({ user }) {
     if (!deliveryDate)     { setCheckoutError('Please select a delivery/pickup date.'); return; }
     if (!timeSlot)         { setCheckoutError('Please select a time slot.'); return; }
     if (fulfillMethod === 'delivery') {
-      if (!recipientName || !recipientPhone || !street || !city || !pincode) {
+      if (![recipientName, recipientPhone, street, city, pincode].every(value => value.trim())) {
         setCheckoutError('Please fill in all delivery address fields.'); return;
+      }
+      if (!/^(?:0|\+?91)?\d{10}$/.test(recipientPhone.trim().replace(/[ -]/g, '')) ||
+          !/^\d{6}$/.test(pincode.trim())) {
+        setCheckoutError('Enter a 10-digit mobile number and a six-digit PIN code.'); return;
       }
     }
 
@@ -944,7 +950,7 @@ export default function CustomerView({ user }) {
                         {canCancel && (
                           <div>
                             <button
-                              onClick={() => handleCancelOrder(ord._id)}
+                              onClick={() => setCancelId(ord._id)}
                               style={{
                                 background: 'transparent', color: '#B71C1C',
                                 border: '1.5px solid #EF9A9A', borderRadius: 8,
@@ -964,5 +970,4 @@ export default function CustomerView({ user }) {
         )}
       </div>
     </div>
-  );
-}
+  );}
