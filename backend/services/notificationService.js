@@ -1,30 +1,45 @@
-// services/notificationService.js
-const User = require('../models/User');
-const { requestLogFields } = require('../middleware/requestContext');
-const { sendCustomerOrderReceipt, sendKitchenOrderAlert } = require('./emailService');
+'use strict';
 
-exports.dispatchOrderConfirmationAlerts = (customerEmailOrId, order) => {
+const User = require('../models/User');
+const { validEmail } = require('../validation');
+const { requestLogFields } = require('../middleware/requestContext');
+const email = require('./emailService');
+
+// Start each task independently, only after its order write has succeeded.
+// Keep a failed recipient lookup or provider call out of the HTTP response.
+function defer(task) {
   setImmediate(async () => {
     try {
-      let recipientEmail = customerEmailOrId;
-
-      // If email was not passed or is an ObjectId, fetch the real email from DB
-      if (!recipientEmail || recipientEmail.includes('@') === false) {
-        const customer = await User.findById(order.customer).select('email');
-        recipientEmail = customer?.email;
-      }
-
-      if (!recipientEmail) {
-        console.error('Customer email unavailable', requestLogFields());
-        return;
-      }
-
-      await Promise.allSettled([
-        sendCustomerOrderReceipt(recipientEmail, order),
-        sendKitchenOrderAlert(order)
-      ]);
+      await task();
     } catch {
       console.error('Order notification failed', requestLogFields());
     }
   });
+}
+
+function sendToBuyer(recipient, order, send) {
+  if (!validEmail(recipient)) {
+    console.error('Customer email unavailable', requestLogFields());
+    return;
+  }
+  return send(recipient, order);
+}
+
+exports.dispatchOrderConfirmationAlerts = (customerEmail, order) => {
+  defer(() => email.sendKitchenOrderAlert(order));
+  defer(async () => {
+    // Owner-assisted payments do not carry the buyer's address.
+    const recipient = validEmail(customerEmail)
+      ? customerEmail
+      : (await User.findById(order.customer).select('email'))?.email;
+    return sendToBuyer(recipient, order, email.sendCustomerOrderReceipt);
+  });
+};
+
+exports.dispatchStatusUpdate = (customerEmail, order) => {
+  defer(() => sendToBuyer(customerEmail, order, email.sendStatusUpdateEmail));
+};
+
+exports.dispatchCancellation = (customerEmail, order) => {
+  defer(() => sendToBuyer(customerEmail, order, email.sendCancellationEmail));
 };

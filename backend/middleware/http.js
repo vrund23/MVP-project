@@ -2,6 +2,7 @@
 
 const express = require('express');
 const mongoose = require('mongoose');
+const ServiceError = require('../services/ServiceError');
 const { unsafeKey, readJson, isObject } = require('../serialization');
 
 function fail(res, status, message) {
@@ -66,6 +67,7 @@ function handleError(err, req, res, next) {
   // Catalog serialization can fail after stripping per-request response headers.
   if (req.context) res.set('X-Request-ID', req.context.requestId);
 
+  if (err instanceof ServiceError) return fail(res, err.status, err.message);
   if (err.code === 'ORIGIN_DENIED') {
     return fail(res, 403, 'Origin not allowed.');
   }

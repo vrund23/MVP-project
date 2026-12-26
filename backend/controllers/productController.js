@@ -15,6 +15,11 @@ function sendCatalog(res, payload) {
   return res.set("Cache-Control", publicCache).status(200).json(payload);
 }
 
+// Treat punctuation in catalog filters as literal text.
+function escapeFilter(value) {
+  return value.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 exports.getProducts = async (req, res) => {
   const query = req.query;
   const { category, subcategory, badge, search } = query;
@@ -34,15 +39,14 @@ exports.getProducts = async (req, res) => {
     }
   }
   if (subcategory) {
-    filter.subcategory = subcategory.toLowerCase().trim();
+    // Keep the display case saved by the owner and match the complete label.
+    filter.subcategory = { $regex: "^" + escapeFilter(subcategory) + "$", $options: "i" };
   }
   if (badge) {
     filter.badge = badge.trim();
   }
   if (search) {
-    // Search for the customer's text literally, including brackets and punctuation.
-    const literal = search.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    filter.title = { $regex: literal, $options: "i" };
+    filter.title = { $regex: escapeFilter(search), $options: "i" };
   }
 
   const products = await Product.find(filter).select('title category subcategory badge description dietaryTags leadTimeHours isAvailable shelfLife variants').sort({ createdAt: -1 }).lean();

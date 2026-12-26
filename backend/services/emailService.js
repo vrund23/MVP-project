@@ -149,11 +149,12 @@ const generateKitchenTicketHtml = (order) => {
 // Send Customer Email
 exports.sendCustomerOrderReceipt = async (customerEmail, order) => {
   try {
+    const status = order.orderStatus === 'confirmed' ? 'confirmed' : 'placed';
     const mailOptions = {
       from: process.env.EMAIL_FROM,
       to: customerEmail,
       subject: `Order Confirmed: #${order._id.toString().slice(-8).toUpperCase()} - M Chocolates & Cakes`,
-      html: generateReceiptHtml(order)
+      html: generateReceiptHtml(order, status)
     };
 
     await transporter.sendMail(mailOptions);
@@ -190,6 +191,7 @@ exports.sendKitchenOrderAlert = async (order) => {
 exports.sendStatusUpdateEmail = async (customerEmail, order) => {
   try {
     const statusMessages = {
+      confirmed: 'Your order has been confirmed.',
       in_kitchen: 'Your treats are now being freshly prepared and baked in our kitchen!',
       ready_for_pickup: 'Your order is freshly packed and ready for store pickup!',
       out_for_delivery: 'Your bakery treats are out for delivery! Please keep your phone handy.',

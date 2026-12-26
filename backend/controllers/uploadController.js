@@ -1,29 +1,4 @@
-// controllers/uploadController.js
-const streamifier = require('streamifier');
-const cloudinary = require('../config/cloudinary');
-
-const catalogFolder = 'bakery_catalog';
-
-// Helper to wrap Cloudinary upload_stream in a Promise
-const uploadToCloudinaryStream = fileBuffer => {
-  return new Promise((resolve, reject) => {
-    const uploadStream = cloudinary.uploader.upload_stream(
-      {
-        folder: catalogFolder,
-        format: 'webp',               // Automatically convert to lightweight WebP
-        transformation: [
-          { width: 1000, height: 1000, crop: 'limit', quality: 'auto' } // Optimize quality & dimensions
-        ]
-      },
-      (error, result) => {
-        if (error) return reject(error);
-        resolve(result);
-      }
-    );
-
-    streamifier.createReadStream(fileBuffer).pipe(uploadStream);
-  });
-};
+const uploadService = require('../services/uploadService');
 
 // @desc    Upload single image
 // @route   POST /api/upload/single
@@ -36,17 +11,12 @@ exports.uploadSingleImage = async (req, res) => {
     });
   }
 
-  const result = await uploadToCloudinaryStream(req.file.buffer);
+  const [data] = await uploadService.uploadImages([req.file.buffer]);
 
   res.status(200).json({
     success: true,
     message: 'Image uploaded successfully.',
-    data: {
-      imageUrl: result.secure_url,
-      publicId: result.public_id,
-      format: result.format,
-      bytes: result.bytes
-    }
+    data
   });
 };
 
@@ -61,16 +31,8 @@ exports.uploadMultipleImages = async (req, res) => {
     });
   }
 
-  const uploadPromises = req.files.map((file) =>
-    uploadToCloudinaryStream(file.buffer)
-  );
-
-  const results = await Promise.all(uploadPromises);
-
-  const uploadedData = results.map((result) => ({
-    imageUrl: result.secure_url,
-    publicId: result.public_id
-  }));
+  const results = await uploadService.uploadImages(req.files.map(file => file.buffer));
+  const uploadedData = results.map(({ imageUrl, publicId }) => ({ imageUrl, publicId }));
 
   res.status(200).json({
     success: true,
@@ -83,27 +45,7 @@ exports.uploadMultipleImages = async (req, res) => {
 // @route   DELETE /api/upload/:publicId
 // @access  Private/Owner
 exports.deleteImage = async (req, res) => {
-  // Cloudinary folder ids contain slashes (e.g. bakery_catalog/xyz)
-  const { publicId } = req.params;
-
-  const validSegment = part => part !== '.' && part !== '..' && part === part.trim() &&
-    /^[\p{L}\p{M}\p{N} ._+-]+$/u.test(part);
-  if (!publicId?.startsWith(catalogFolder + '/') || publicId.length > 255 ||
-      !publicId.split('/').every(validSegment)) {
-    return res.status(400).json({
-      success: false,
-      message: 'A valid catalog image ID is required.'
-    });
-  }
-
-  const result = await cloudinary.uploader.destroy(publicId);
-
-  if (result.result !== 'ok') {
-    return res.status(400).json({
-      success: false,
-      message: 'Failed to delete asset or asset does not exist.'
-    });
-  }
+  await uploadService.deleteImage(req.params.publicId);
 
   res.status(200).json({
     success: true,

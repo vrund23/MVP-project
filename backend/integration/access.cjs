@@ -3,6 +3,7 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { once } = require('node:events');
+const { setImmediate: nextTurn } = require('node:timers/promises');
 const { randomBytes, createHmac } = require('node:crypto');
 const mongoose = require('mongoose');
 const secret = () => randomBytes(32).toString('hex');
@@ -68,7 +69,13 @@ test('authorization and atomic order changes with local MongoDB', async t => {
   await request('/orders', buyer.token, undefined, 403);
   await request('/orders', owner.token);
 
-  const product = await Product.create(require('../data/catalog.json')[0]);
+  const product = await Product.create({
+    ...require('../data/catalog.json')[0], subcategory: 'Dark + Milk (Gift)',
+  });
+  const catalog = query => request('/products?subcategory=' + encodeURIComponent(query));
+  assert.deepEqual((await catalog('dark + milk (gift)')).data.map(item => item._id), [product.id]);
+  assert.equal((await catalog('Dark')).data.length, 0);
+  assert.equal((await catalog('.*')).data.length, 0);
   const variant = product.variants[0];
   const readStock = async () => (await Product.findById(product._id)).variants[0].stock;
   const place = async (paymentMethod, method = 'pickup') => (await request('/orders', buyer.token, {
@@ -109,7 +116,8 @@ test('authorization and atomic order changes with local MongoDB', async t => {
   await verify({ ...payment, razorpay_signature: '0'.repeat(64) }, buyer, 400);
   assert.equal((await Order.findById(a)).payment.status, 'pending');
   assert.equal((await Order.findById(b)).payment.status, 'pending');
-  const paid = await verify(payment, buyer);
+  const [paid, concurrent] = await Promise.all([verify(payment, buyer), verify(payment, buyer)]);
+  assert.equal(concurrent.data.payment.transactionId, 'pay_test');
   assert.equal(paid.data.payment.method, 'card');
   assert.equal(paid.data.payment.status, 'paid');
   await verify(payment, buyer);
@@ -123,15 +131,34 @@ test('authorization and atomic order changes with local MongoDB', async t => {
   await status(a, { orderStatus: 'ready_for_pickup' });
   await cancel(a, buyer, 400);
   await status(a, { orderStatus: 'delivered' });
+  await nextTurn();
+  const statusEmails = emails.sendStatusUpdateEmail.mock;
+  const cancellationEmails = emails.sendCancellationEmail.mock;
+  assert.deepEqual(statusEmails.calls.map(call => call.arguments[1].orderStatus),
+    ['in_kitchen', 'ready_for_pickup', 'delivered']);
+  assert.ok(statusEmails.calls.every(call => call.arguments[0] === buyer.user.email));
+  assert.equal(cancellationEmails.callCount(), 0);
   const before = await readStock();
   const results = await Promise.all([cancel(b, owner, null), cancel(b, buyer, null)]);
   assert.equal(results.filter(r => r.status === 200).length, 1);
   assert.ok(results.every(r => [200, 400, 409].includes(r.status)));
   await cancel(b, owner, 400);
   assert.equal(await readStock(), before + 1);
+  await nextTurn();
+  assert.equal(cancellationEmails.callCount(), 1);
+  assert.equal(cancellationEmails.calls[0].arguments[0], buyer.user.email);
+  assert.equal(cancellationEmails.calls[0].arguments[1].orderStatus, 'cancelled');
   const cod = await place('cod', 'delivery');
   await begin(cod, buyer, 409);
-  await status(cod, { orderStatus: 'confirmed' });
+  const confirmed = await status(cod, { orderStatus: 'confirmed' });
+  assert.equal(confirmed.data.customer.email, buyer.user.email);
+  assert.equal(confirmed.data.customer.role, undefined);
+  assert.equal(confirmed.data.customer.password, undefined);
+  const paymentEdit = await status(cod, { paymentStatus: 'paid' });
+  assert.equal(paymentEdit.data.payment.status, 'paid');
+  await nextTurn();
+  assert.equal(statusEmails.callCount(), 4, 'a payment edit must not repeat a kitchen update');
+  assert.equal(statusEmails.calls.at(-1).arguments[1].orderStatus, 'confirmed');
   await status(cod, { orderStatus: 'in_kitchen' });
   await status(cod, { orderStatus: 'out_for_delivery' });
   await status(cod, { orderStatus: 'delivered', paymentStatus: 'paid' });
@@ -144,6 +171,8 @@ test('authorization and atomic order changes with local MongoDB', async t => {
   await cancel(incomplete, owner, 500);
   assert.equal(await readStock(), previousStock);
   assert.equal((await Order.findById(incomplete)).orderStatus, 'placed');
+  await nextTurn();
+  assert.equal(cancellationEmails.callCount(), 1, 'a rolled back cancellation must not send a notice');
   // A second variant sells out after validation but before the first write.
   // The other variant still has stock, so checking two independent array paths
   // would be insufficient. Both deductions and the new order must roll back.
