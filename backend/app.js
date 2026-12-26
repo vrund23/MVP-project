@@ -1,4 +1,5 @@
 const express = require("express");
+const { requestContext } = require("./middleware/requestContext");
 const { writeJson } = require("./serialization");
 const { validateQuery, methodNotAllowed, notFound, handleError } = require("./middleware/http");
 const cors = require("cors");
@@ -14,14 +15,15 @@ const uploadRoutes = require("./routes/uploadRoutes");
 const app = express();
 app.set("json replacer", writeJson);
 app.set("query parser", "simple");
+app.use(requestContext);
 app.use(helmet());
 app.use((req, res, next) => {
   // Only successful public catalog reads opt into shared caching.
   res.set("Cache-Control", "no-store");
   next();
 });
-app.use(compression());
- // Gzip/Brotli response compression
+app.use(compression());// Gzip/Brotli response compression
+
 const allowedOrigins = new Set();
 if (process.env.NODE_ENV !== "production") {
   allowedOrigins.add("http://localhost:3000");
@@ -53,13 +55,22 @@ app.use(
 
 // CORS handles preflights first. Count requests before processing filters or bodies.
 // The routes apply their own access checks and quotas before JSON or multipart parsing.
-app.use("/api", apiLimiter);
+app.use("/api", apiLimiter, validateQuery);
 
-app.use("/api/products", productRoutes);
-app.use("/api/auth", authRoutes);
-app.use("/api/orders", orderRoutes);
-app.use("/api/payments", paymentRoutes);
-app.use("/api/upload", uploadRoutes);
+// Keep the configured mount path for diagnostics. Express restores req.baseUrl
+// when forwarding errors, and the raw URL can contain private values.
+function mount(path, router) {
+  app.use(path, (req, res, next) => {
+    req.context.basePath = path;
+    next();
+  }, router);
+}
+
+mount("/api/products", productRoutes);
+mount("/api/auth", authRoutes);
+mount("/api/orders", orderRoutes);
+mount("/api/payments", paymentRoutes);
+mount("/api/upload", uploadRoutes);
 
 app.get("/api/health", (req, res) => {
   res.status(200).json({ status: "healthy", timestamp: new Date() });

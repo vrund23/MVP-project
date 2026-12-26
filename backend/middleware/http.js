@@ -63,6 +63,8 @@ function notFound(req, res) {
 function handleError(err, req, res, next) {
   if (res.headersSent) return next(err);
   res.set('Cache-Control', 'no-store');
+  // Catalog serialization can fail after stripping per-request response headers.
+  if (req.context) res.set('X-Request-ID', req.context.requestId);
 
   if (err.code === 'ORIGIN_DENIED') {
     return fail(res, 403, 'Origin not allowed.');
@@ -87,7 +89,6 @@ function handleError(err, req, res, next) {
     return fail(res, 409, 'A record with these details already exists.');
   }
 
-  console.error('API request failed', { method: req.method, route: req.route?.path, name: err.name });
   return fail(res, 500, 'Unable to complete your request. Please try again later.');
 }
 

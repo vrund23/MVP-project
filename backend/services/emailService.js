@@ -1,5 +1,6 @@
 // services/emailService.js
 const nodemailer = require('nodemailer');
+const { requestLogFields } = require('../middleware/requestContext');
 
 const transporter = nodemailer.createTransport({
   host: process.env.EMAIL_HOST || 'smtp.gmail.com',
@@ -155,11 +156,11 @@ exports.sendCustomerOrderReceipt = async (customerEmail, order) => {
       html: generateReceiptHtml(order)
     };
 
-    const info = await transporter.sendMail(mailOptions);
-    console.log(`Receipt dispatched to customer (${customerEmail}): ${info.messageId}`);
+    await transporter.sendMail(mailOptions);
+    console.log('Customer receipt sent', requestLogFields());
     return true;
-  } catch (error) {
-    console.error('Customer receipt failed:', error.message);
+  } catch {
+    console.error('Customer receipt failed', requestLogFields());
     return false;
   }
 };
@@ -176,16 +177,14 @@ exports.sendKitchenOrderAlert = async (order) => {
       html: generateKitchenTicketHtml(order)
     };
 
-    const info = await transporter.sendMail(mailOptions);
-    console.log(`Kitchen baking ticket dispatched to owner (${kitchenRecipient}): ${info.messageId}`);
+    await transporter.sendMail(mailOptions);
+    console.log('Kitchen ticket sent', requestLogFields());
     return true;
-  } catch (error) {
-    console.error('Kitchen alert failed:', error.message);
+  } catch {
+    console.error('Kitchen alert failed', requestLogFields());
     return false;
   }
 };
-
-// Append to services/emailService.js
 
 // Send Status Update Email to Customer
 exports.sendStatusUpdateEmail = async (customerEmail, order) => {
@@ -215,8 +214,8 @@ exports.sendStatusUpdateEmail = async (customerEmail, order) => {
     };
 
     await transporter.sendMail(mailOptions);
-  } catch (error) {
-    console.error('Status email dispatch failed:', error.message);
+  } catch {
+    console.error('Status email dispatch failed', requestLogFields());
   }
 };
 
@@ -238,7 +237,7 @@ exports.sendCancellationEmail = async (customerEmail, order) => {
     };
 
     await transporter.sendMail(mailOptions);
-  } catch (error) {
-    console.error('Cancellation email dispatch failed:', error.message);
+  } catch {
+    console.error('Cancellation email dispatch failed', requestLogFields());
   }
 };

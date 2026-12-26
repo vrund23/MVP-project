@@ -1,5 +1,6 @@
 // services/notificationService.js
 const User = require('../models/User');
+const { requestLogFields } = require('../middleware/requestContext');
 const { sendCustomerOrderReceipt, sendKitchenOrderAlert } = require('./emailService');
 
 exports.dispatchOrderConfirmationAlerts = (customerEmailOrId, order) => {
@@ -14,7 +15,7 @@ exports.dispatchOrderConfirmationAlerts = (customerEmailOrId, order) => {
       }
 
       if (!recipientEmail) {
-        console.error('Email dispatch aborted: No valid customer email found.');
+        console.error('Customer email unavailable', requestLogFields());
         return;
       }
 
@@ -22,8 +23,8 @@ exports.dispatchOrderConfirmationAlerts = (customerEmailOrId, order) => {
         sendCustomerOrderReceipt(recipientEmail, order),
         sendKitchenOrderAlert(order)
       ]);
-    } catch (err) {
-      console.error('Notification Orchestrator error:', err.message);
+    } catch {
+      console.error('Order notification failed', requestLogFields());
     }
   });
 };

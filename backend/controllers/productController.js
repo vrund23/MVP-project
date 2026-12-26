@@ -8,7 +8,8 @@ const dietaryTags = Product.schema.path("dietaryTags").getEmbeddedSchemaType().e
 const publicCache = "public, max-age=300, stale-while-revalidate=60";
 
 function sendCatalog(res, payload) {
-  // A shared cache must not replay the requesting client's quota to other visitors.
+  // Never replay a request reference or client quota from a shared cache.
+  res.removeHeader("X-Request-ID");
   res.removeHeader("RateLimit-Remaining");
   res.removeHeader("RateLimit-Reset");
   return res.set("Cache-Control", publicCache).status(200).json(payload);

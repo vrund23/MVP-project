@@ -20,6 +20,8 @@ exports.protect = async (req, res, next) => {
   const user = await User.findById(claims.id, 'role name email phone createdAt updatedAt').lean();
   if (!user || user.role !== claims.role) return unauthorized(res, true);
   req.user = { ...user, id: String(user._id) };
+  // Only the verified account can populate context. Authorization still uses req.user.
+  if (req.context) req.context.actor = { id: req.user.id, role: req.user.role };
   next();
 };
 
