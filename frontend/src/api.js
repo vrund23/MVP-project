@@ -45,6 +45,11 @@ const handleResponse = async (res) => {
     const message = !res.ok && typeof data?.message === 'string' && data.message.trim();
     const error = new Error(message || `Unexpected server response (HTTP ${res.status}).`);
     error.status = res.status;
+    const requestId = res.headers.get('x-request-id');
+    if (/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId)) {
+      error.requestId = requestId;
+      if (res.status >= 500) error.message += ` Reference ${requestId}`;
+    }
     throw error;
   }
   return data;
