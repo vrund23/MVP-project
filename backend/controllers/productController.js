@@ -1,11 +1,13 @@
 const Product = require("../models/Product");
+const productService = require("../services/productService");
 const { textFields } = require("../serialization");
 const { toPaise } = require("../money");
 
 const categories = Product.schema.path("category").enumValues;
 const dietaryTags = Product.schema.path("dietaryTags").getEmbeddedSchemaType().enumValues;
 
-const publicCache = "public, max-age=300, stale-while-revalidate=60";
+// Revalidate the ETag on every read so price, stock and visibility changes take effect.
+const publicCache = "public, no-cache, must-revalidate";
 
 function sendCatalog(res, payload) {
   // Never replay a request reference or client quota from a shared cache.
@@ -56,6 +58,13 @@ exports.getProducts = async (req, res) => {
     count: products.length,
     data: products,
   });
+};
+
+// Only the authenticated owner route can include hidden products. Never use
+// the public response helper or accept a visibility override on the public list.
+exports.getOwnerProducts = async (_req, res) => {
+  const products = await Product.find({}).sort({ createdAt: -1, _id: -1 }).lean();
+  res.set("Cache-Control", "no-store").json({ success: true, count: products.length, data: products });
 };
 
 exports.getProductById = async (req, res) => {
@@ -111,8 +120,10 @@ function readProduct(body, creating = false) {
   if (requiredText.some(key => (creating || body[key] !== undefined) && !body[key]?.trim())) return null;
   if (category !== undefined && !categories.includes(category)) return null;
   if (isAvailable !== undefined && typeof isAvailable !== "boolean") return null;
-  if (cakeLevels !== undefined && (!Number.isInteger(cakeLevels) || cakeLevels < 1 || cakeLevels > 5)) return null;
-  if (cocoaPercentage !== undefined && (!Number.isFinite(cocoaPercentage) || cocoaPercentage < 0 || cocoaPercentage > 100)) return null;
+  if (cakeLevels !== undefined && (creating || cakeLevels !== null) &&
+      (!Number.isInteger(cakeLevels) || cakeLevels < 1 || cakeLevels > 5)) return null;
+  if (cocoaPercentage !== undefined && (creating || cocoaPercentage !== null) &&
+      (!Number.isFinite(cocoaPercentage) || cocoaPercentage < 0 || cocoaPercentage > 100)) return null;
   if (leadTimeHours !== undefined) {
     if (!Number.isFinite(leadTimeHours) || leadTimeHours < 0) return null;
     const earliest = new Date(Date.now() + leadTimeHours * 3600000);
@@ -128,8 +139,23 @@ function readProduct(body, creating = false) {
   if ((creating || variants !== undefined) && !validVariants(variants)) return null;
 
   const input = {};
-  for (const key of [...productText, ...productNumbers, ...productLists, "isAvailable", "variants"]) {
+  for (const key of [...productText, ...productNumbers, ...productLists, "isAvailable"]) {
     if (body[key] !== undefined) input[key] = body[key];
+  }
+  // On edits, null clears only the two optional numeric attributes.
+  for (const field of ["cakeLevels", "cocoaPercentage"]) {
+    if (input[field] === null) {
+      delete input[field];
+      input.$unset ??= {};
+      input.$unset[field] = 1;
+    }
+  }
+  if (variants) {
+    // Database subdocument IDs belong to the server, including on replacement.
+    const keys = [...variantText, "price", "stock"];
+    input.variants = variants.map(v => Object.fromEntries(
+      keys.filter(key => v[key] !== undefined).map(key => [key, v[key]]),
+    ));
   }
   return Object.keys(input).length ? input : null;
 }
@@ -156,10 +182,7 @@ exports.createProduct = async (req, res) => {
 exports.updateProduct = async (req, res) => {
   const input = readProduct(req.body);
   if (!input) return invalidProduct(res);
-  const product = await Product.findByIdAndUpdate(req.params.id, input, {
-    new: true,
-    runValidators: true,
-  });
+  const product = await productService.updateProduct(req.params.id, input, req.body.expectedUpdatedAt);
 
   if (!product) {
     return res.status(404).json({
@@ -179,7 +202,7 @@ exports.deleteProduct = async (req, res) => {
   const product = await Product.findByIdAndUpdate(
     req.params.id,
     { isAvailable: false },
-    { new: true },
+    { returnDocument: "after", runValidators: true },
   );
 
   if (!product) {
@@ -192,5 +215,6 @@ exports.deleteProduct = async (req, res) => {
   res.status(200).json({
     success: true,
     message: "Product marked as unavailable (soft-deleted).",
+    data: product,
   });
 };
