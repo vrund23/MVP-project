@@ -238,25 +238,24 @@ export default function CustomerView({ user }) {
   const [placedOrder,   setPlacedOrder]     = useState(null);
 
   // ── Fetch products ──────────────────────────────────────────────────────────
-  const fetchProducts = useCallback(async (category) => {
+  useEffect(() => {
+    if (!['cakes', 'chocolates', 'hampers'].includes(activeTab)) return;
+    let current = true;
     setProdLoading(true);
     setProdError('');
-    try {
-      const res = await api.getProducts({ category });
-      if (res.success) setProducts(res.data || []);
-      else setProdError(res.message || 'Failed to load products.');
-    } catch (e) {
-      setProdError('Could not reach the server. Please try again.');
-    } finally {
-      setProdLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    if (['cakes', 'chocolates', 'hampers'].includes(activeTab)) {
-      fetchProducts(activeTab);
-    }
-  }, [activeTab, fetchProducts]);
+    setProducts([]);
+    api.getProducts({ category: activeTab })
+      .then(res => {
+        if (!current) return;
+        if (res.success && Array.isArray(res.data)) setProducts(res.data);
+        else setProdError(res.message || 'Failed to load products.');
+      })
+      .catch(() => {
+        if (current) setProdError('Could not reach the server. Please try again.');
+      })
+      .finally(() => { if (current) setProdLoading(false); });
+    return () => { current = false; };
+  }, [activeTab]);
 
   // ── Fetch orders ────────────────────────────────────────────────────────────
   const fetchOrders = useCallback(async () => {

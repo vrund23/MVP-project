@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import api from '../api';
+import { formFor, makeEmptyVariant, productPayload } from '../catalogForm';
 import ConfirmAction from './ConfirmAction';
 
 // ─── Constants ───────────────────────────────────────────────────────────────
@@ -73,41 +74,6 @@ function formatDate(iso) {
 
 function formatRupees(amount) {
   return `₹${Number(amount || 0).toLocaleString('en-IN')}`;
-}
-
-function generateVariantId() {
-  return `v_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-}
-
-function makeEmptyVariant() {
-  return {
-    variantId: generateVariantId(),
-    subtype: '',
-    label: '',
-    weight: '',
-    servings: '',
-    price: '',
-    stock: '',
-    imageUrl: '',
-  };
-}
-
-function makeEmptyForm() {
-  return {
-    title: '',
-    category: 'cakes',
-    subcategory: '',
-    description: '',
-    shelfLife: '',
-    badge: '',
-    leadTimeHours: 0,
-    dietaryTags: ['eggless'],
-    cocoaPercentage: '',
-    cakeLevels: '',
-    packagingType: '',
-    itemsIncluded: '',
-    variants: [makeEmptyVariant()],
-  };
 }
 
 // ─── Sub-components ───────────────────────────────────────────────────────────
@@ -560,14 +526,42 @@ function LiveOrdersTab({ orders, setOrders, loading }) {
 
 // ─── Tab: Catalog ─────────────────────────────────────────────────────────────
 
-function CatalogTab({ products, setProducts, loading }) {
-  const [showForm, setShowForm] = useState(false);
-  const [hiding, setHiding] = useState(null);
-  const [productForm, setProductForm] = useState(makeEmptyForm());
+const catalogButton = {
+  padding: '6px 12px', background: COLORS.card, color: COLORS.dark,
+  border: `1px solid ${COLORS.border}`, borderRadius: 8, fontWeight: 600,
+  fontSize: 13, cursor: 'pointer', whiteSpace: 'nowrap',
+};
+
+function CatalogTab({ products, setProducts, loading, reload }) {
+  const [editing, setEditing] = useState(null);
+  const [visibilityTarget, setVisibilityTarget] = useState(null);
+  const [productForm, setProductForm] = useState(null);
+  const showForm = Boolean(productForm);
   const [formLoading, setFormLoading] = useState(false);
   const [formSuccess, setFormSuccess] = useState('');
   const [formError, setFormError] = useState('');
   const [uploadingIdx, setUploadingIdx] = useState(null);
+  const [conflict, setConflict] = useState(false);
+  const busy = formLoading || uploadingIdx !== null;
+
+  const openForm = product => {
+    setEditing(product || null);
+    setProductForm(formFor(product));
+    setFormError('');
+    setFormSuccess('');
+    setConflict(false);
+  };
+
+  const closeForm = () => {
+    setEditing(null);
+    setProductForm(null);
+    setFormError('');
+    setConflict(false);
+  };
+
+  const replaceRow = product => {
+    setProducts(prev => prev.map(p => p._id === product._id ? product : p));
+  };
 
   const updateForm = (field, value) => {
     setProductForm(prev => ({ ...prev, [field]: value }));
@@ -629,56 +623,43 @@ function CatalogTab({ products, setProducts, loading }) {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (busy) return;
+    const payload = productPayload(productForm, editing);
+    if (!Object.keys(payload).length) {
+      closeForm();
+      return;
+    }
     setFormLoading(true);
     setFormError('');
-    setFormSuccess('');
-
+    setConflict(false);
     try {
-      const payload = {
-        title: productForm.title,
-        category: productForm.category,
-        subcategory: productForm.subcategory,
-        description: productForm.description,
-        shelfLife: productForm.shelfLife,
-        leadTimeHours: Number(productForm.leadTimeHours) || 0,
-        dietaryTags: productForm.dietaryTags,
-        variants: productForm.variants.map(v => ({
-          ...v,
-          price: Number(v.price),
-          stock: Number(v.stock),
-        })),
-      };
-
-      if (productForm.badge) payload.badge = productForm.badge;
-      if (productForm.category === 'chocolates' && productForm.cocoaPercentage !== '')
-        payload.cocoaPercentage = Number(productForm.cocoaPercentage);
-      if (productForm.category === 'cakes' && productForm.cakeLevels !== '')
-        payload.cakeLevels = Number(productForm.cakeLevels);
-      if (productForm.category === 'hampers') {
-        if (productForm.packagingType) payload.packagingType = productForm.packagingType;
-        if (productForm.itemsIncluded)
-          payload.itemsIncluded = productForm.itemsIncluded.split(',').map(s => s.trim()).filter(Boolean);
-      }
-
-      const res = await api.createProduct(payload);
-      if (res?.data) {
-        setProducts(prev => [res.data, ...prev]);
-      } else {
-        // Re-fetch just in case
-      }
-      setFormSuccess('✅ Product added!');
-      setShowForm(false);
-      setProductForm(makeEmptyForm());
+      const response = editing
+        ? await api.updateProduct(editing._id, payload)
+        : await api.createProduct(payload);
+      if (!response?.success || !response.data?._id) throw new Error('Unable to save the product.');
+      if (editing) replaceRow(response.data);
+      else setProducts(prev => [response.data, ...prev]);
+      setFormSuccess(editing ? 'Product updated.' : 'Product added.');
+      closeForm();
     } catch (err) {
-      setFormError(err?.response?.data?.message || err?.message || 'Failed to create product.');
+      setFormError(err.message || 'Unable to save the product.');
+      setConflict(err.status === 409);
     } finally {
       setFormLoading(false);
     }
   };
 
-  const handleHide = async () => {
-    await api.deleteProduct(hiding._id);
-    setProducts(prev => prev.filter(p => p._id !== hiding._id));
+  const handleVisibility = async () => {
+    const { _id, isAvailable } = visibilityTarget;
+    const response = isAvailable
+      ? await api.deleteProduct(_id)
+      : await api.updateProduct(_id, { isAvailable: true });
+    const expectedVisibility = !isAvailable;
+    if (!response?.success || response.data?._id !== _id || response.data.isAvailable !== expectedVisibility) {
+      throw new Error('Unable to change product visibility. Reload the catalog and try again.');
+    }
+    replaceRow(response.data);
+    setFormSuccess(isAvailable ? 'Product hidden from the storefront.' : 'Product visible on the storefront.');
   };
 
   if (loading) {
@@ -691,10 +672,15 @@ function CatalogTab({ products, setProducts, loading }) {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
-      {hiding && (
-        <ConfirmAction title="Hide product?" action="Hide product"
-          onDismiss={() => setHiding(null)} onConfirm={handleHide}>
-          Hide “{hiding.title}” from the storefront?
+      {visibilityTarget && (
+        <ConfirmAction
+          title={visibilityTarget.isAvailable ? 'Hide product?' : 'Unhide product?'}
+          action={visibilityTarget.isAvailable ? 'Hide product' : 'Unhide product'}
+          onDismiss={() => setVisibilityTarget(null)}
+          onConfirm={handleVisibility}>
+          {visibilityTarget.isAvailable
+            ? `Hide “${visibilityTarget.title}” from the storefront?`
+            : `Show “${visibilityTarget.title}” on the storefront again?`}
         </ConfirmAction>
       )}
       {/* Top bar */}
@@ -703,6 +689,7 @@ function CatalogTab({ products, setProducts, loading }) {
           Catalog Manager
         </h3>
         <button
+        disabled={busy}
           onClick={() => { setShowForm(prev => !prev); setFormError(''); setFormSuccess(''); }}
           style={{
             background: showForm ? COLORS.bg : COLORS.amber,
@@ -743,9 +730,10 @@ function CatalogTab({ products, setProducts, loading }) {
           padding: 24,
         }}>
           <h4 style={{ margin: '0 0 18px', color: COLORS.dark, fontSize: 16, fontWeight: 700 }}>
-            New Product
+            {editing ? 'Edit Product' : 'New Product'}
           </h4>
-          <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          <form onSubmit={handleSubmit}>
+            <fieldset disabled={busy} style={{ border: 0, padding: 0, margin: 0, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 16 }}>
 
             {/* Row 1: Title | Category | Subcategory */}
             <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
@@ -753,6 +741,7 @@ function CatalogTab({ products, setProducts, loading }) {
                 <label style={labelStyle}>Title *</label>
                 <input
                   required
+                  autoFocus
                   value={productForm.title}
                   onChange={e => updateForm('title', e.target.value)}
                   placeholder="e.g. Belgian Dark Truffle Cake"
@@ -1067,7 +1056,6 @@ function CatalogTab({ products, setProducts, loading }) {
                             <input
                               type="file"
                               accept="image/png,image/jpeg,image/webp"
-                              disabled={uploadingIdx === idx}
                               style={{ display: 'none' }}
                               onChange={e => {
                                 const file = e.target.files?.[0];
@@ -1116,6 +1104,13 @@ function CatalogTab({ products, setProducts, loading }) {
               </div>
             )}
 
+            {conflict && (
+              <button type="button" onClick={() => { closeForm(); reload(); }}
+                style={{ ...inputStyle, color: COLORS.dark, cursor: 'pointer', width: 'fit-content' }}>
+                Discard draft and reload catalog
+              </button>
+            )}
+
             {/* Submit */}
             <div style={{ display: 'flex', gap: 10, paddingTop: 4 }}>
               <button
@@ -1151,6 +1146,7 @@ function CatalogTab({ products, setProducts, loading }) {
                 Cancel
               </button>
             </div>
+            </fieldset>
           </form>
         </div>
       )}
@@ -1258,24 +1254,18 @@ function CatalogTab({ products, setProducts, loading }) {
                   </td>
                   {/* Action */}
                   <td style={{ padding: '14px 16px', verticalAlign: 'top' }}>
-                    {product.isAvailable && (
-                      <button
-                        onClick={() => setHiding(product)}
-                        style={{
-                          background: 'transparent',
-                          color: '#C62828',
-                          border: '1.5px solid #C62828',
-                          borderRadius: 8,
-                          padding: '5px 12px',
-                          fontWeight: 700,
-                          fontSize: 13,
-                          cursor: 'pointer',
-                          whiteSpace: 'nowrap',
-                        }}
-                      >
-                        Hide
+                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                      <button type="button" disabled={showForm}
+                        onClick={() => openForm(product)}
+                        style={catalogButton}>
+                        Edit
                       </button>
-                    )}
+                      <button type="button" disabled={showForm}
+                        onClick={() => setVisibilityTarget(product)}
+                        style={{ ...catalogButton, borderColor: COLORS.amber, background: COLORS.bg }}>
+                        {product.isAvailable ? 'Hide' : 'Unhide'}
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -1413,9 +1403,11 @@ export default function OwnerView({ user }) {
   const [ordersLoading, setOrdersLoading] = useState(false);
   const [productsLoading, setProductsLoading] = useState(false);
 
-  // Track which data has been fetched
+  // Reuse order data on the customer tab and allow catalog retries.
   const [ordersFetched, setOrdersFetched] = useState(false);
-  const [productsFetched, setProductsFetched] = useState(false);
+  const [catalogError, setCatalogError] = useState('');
+  const [catalogRefresh, setCatalogRefresh] = useState(0);
+  const reloadCatalog = () => setCatalogRefresh(n => n + 1);
 
   const fetchOrders = () => {
     setOrdersLoading(true);
@@ -1428,32 +1420,26 @@ export default function OwnerView({ user }) {
       .finally(() => setOrdersLoading(false));
   };
 
-  const fetchProducts = () => {
-    setProductsLoading(true);
-    api.getProducts()
-      .then(res => {
-        setProducts(res?.data || []);
-        setProductsFetched(true);
-      })
-      .catch(err => console.error('Failed to fetch products:', err))
-      .finally(() => setProductsLoading(false));
-  };
+  useEffect(() => {
+    if (tab === 'dashboard' || tab === 'orders' || (tab === 'customers' && !ordersFetched)) {
+      fetchOrders();
+    }
+  }, [tab]);
 
   useEffect(() => {
-    if (tab === 'dashboard') {
-      fetchOrders();
-      fetchProducts();
-    } else if (tab === 'orders') {
-      fetchOrders();
-    } else if (tab === 'catalog') {
-      fetchProducts();
-    } else if (tab === 'customers') {
-      if (!ordersFetched) {
-        fetchOrders();
-      }
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab]);
+    if (tab !== 'dashboard' && tab !== 'catalog') return;
+    let current = true;
+    setProductsLoading(true);
+    setCatalogError('');
+    api.getOwnerProducts()
+      .then(res => {
+        if (!res?.success || !Array.isArray(res.data)) throw new Error('Unable to load the catalog.');
+        if (current) setProducts(res.data);
+      })
+      .catch(err => { if (current) setCatalogError(err.message || 'Unable to load the catalog.'); })
+      .finally(() => { if (current) setProductsLoading(false); });
+    return () => { current = false; };
+  }, [tab, catalogRefresh]);
 
   const NAV_ITEMS = [
     { id: 'dashboard', label: '📊 Dashboard' },
@@ -1547,6 +1533,11 @@ export default function OwnerView({ user }) {
         padding: '28px 32px',
         minWidth: 0,
       }}>
+      {catalogError && (tab === 'catalog' || tab === 'dashboard') && (
+          <div role="alert" style={{ color: COLORS.dark, marginBottom: 16 }}>
+            {catalogError} <button onClick={reloadCatalog} style={catalogButton}>Retry catalog</button>
+          </div>
+        )}
         {tab === 'dashboard' && (
           <DashboardTab
             orders={orders}
@@ -1561,8 +1552,9 @@ export default function OwnerView({ user }) {
             loading={ordersLoading}
           />
         )}
-        {tab === 'catalog' && (
+        {tab === 'catalog' && !catalogError && (
           <CatalogTab
+            reload={reloadCatalog}
             products={products}
             setProducts={setProducts}
             loading={productsLoading}
@@ -1578,3 +1570,4 @@ export default function OwnerView({ user }) {
     </div>
   );
 }
+

@@ -92,6 +92,13 @@ export const api = {
   getProducts: (params = {}) =>
     request(`${BASE_URL}/products${qs(params)}`).then(handleResponse),
 
+  // The storefront always uses the public, visible-only catalog.
+  getOwnerProducts: () =>
+    request(`${BASE_URL}/products/owner/catalog`, {
+      headers: noBodyAuthHeaders(),
+      cache: 'no-store',
+    }).then(handleResponse),
+    
   // GET /api/products/:id
   getProductById: (id) =>
     request(`${BASE_URL}/products/${id}`).then(handleResponse),
