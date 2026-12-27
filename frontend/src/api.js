@@ -90,7 +90,7 @@ export const api = {
   // GET /api/products?category=&subcategory=&badge=&search=
   // Returns { success, count, data: Product[] }
   getProducts: (params = {}) =>
-    request(`${BASE_URL}/products${qs(params)}`).then(handleResponse),
+    request(`${BASE_URL}/products${qs(params)}`, { cache: 'no-cache' }).then(handleResponse),
 
   // The storefront always uses the public, visible-only catalog.
   getOwnerProducts: () =>
@@ -101,7 +101,7 @@ export const api = {
     
   // GET /api/products/:id
   getProductById: (id) =>
-    request(`${BASE_URL}/products/${id}`).then(handleResponse),
+    request(`${BASE_URL}/products/${id}`, { cache: 'no-cache' }).then(handleResponse),
 
   // POST /api/products  (owner only)
   createProduct: (payload) =>
@@ -139,8 +139,8 @@ export const api = {
 
   // GET /api/orders/my-orders  (authenticated customer)
   // Returns { success, count, data: Order[] }
-  getMyOrders: () =>
-    request(`${BASE_URL}/orders/my-orders`, {
+  getMyOrders: ({ page, limit } = {}) =>
+    request(`${BASE_URL}/orders/my-orders${qs({ page, limit })}`, {
       headers: noBodyAuthHeaders(),
     }).then(handleResponse),
 
@@ -157,11 +157,11 @@ export const api = {
       headers: noBodyAuthHeaders(),
     }).then(handleResponse),
 
-  // PUT /api/orders/:id/status  (owner only)
+  /// PATCH /api/orders/:id  (owner only)
   // Body: { orderStatus?, paymentStatus? }
   updateOrderStatus: (id, orderStatus, paymentStatus) =>
-    request(`${BASE_URL}/orders/${id}/status`, {
-      method: 'PUT',
+    request(`${BASE_URL}/orders/${id}`, {
+      method: 'PATCH',
       headers: authHeaders(),
       body: JSON.stringify(
         Object.fromEntries(
@@ -170,10 +170,10 @@ export const api = {
       ),
     }).then(handleResponse),
 
-    // PUT /api/orders/:id/cancel  (owner or customer, only before in_kitchen)
+    // PUT /api/orders/:id/cancellation  (owner or customer, only before in_kitchen)
   // Body: { reason? }
   cancelOrder: (id, reason) =>
-    request(`${BASE_URL}/orders/${id}/cancel`, {
+    request(`${BASE_URL}/orders/${id}/cancellation`, {
       method: 'PUT',
       headers: authHeaders(),
       body: JSON.stringify({ reason }),
@@ -196,7 +196,7 @@ export const api = {
       body: JSON.stringify(payload),
     }).then(handleResponse),
 
-    // ── Uploads (owner only) ──────────────────────────────────────────────────
+  // ── Uploads (owner only) ──────────────────────────────────────────────────
   // POST /api/upload/single  — multipart/form-data with field "image"
   uploadImage: (formData) =>
     request(`${BASE_URL}/upload/single`, {

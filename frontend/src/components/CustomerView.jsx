@@ -38,6 +38,12 @@ const TIME_SLOTS = [
 const bakeryCalendar = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Kolkata' });
 const linePaise = item => Math.round(item.price * 100) * item.quantity;
 
+const historyButton = disabled => ({
+  border: `1px solid ${disabled ? C.border : C.cta}`, background: C.cardBg,
+  color: disabled ? C.muted : C.dark, borderRadius: 8, padding: '9px 14px',
+  fontWeight: 600, cursor: disabled ? 'default' : 'pointer',
+});
+
 function fmtDate(iso) {
   if (!iso) return '—';
   return new Date(iso).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric' });
@@ -218,7 +224,11 @@ export default function CustomerView({ user }) {
   // Orders
   const [cancelId, setCancelId] = useState(null);
   const [orders, setOrders]         = useState([]);
-  const [ordLoading, setOrdLoading] = useState(false);
+  const [orderPage, setOrderPage] = useState(1);
+  const [orderPages, setOrderPages] = useState(1);
+  const [ordLoading, setOrdLoading] = useState(true);
+  const [ordError, setOrdError] = useState('');
+  const [orderRetry, setOrderRetry] = useState(0);
 
   // Checkout form state
   const [fulfillMethod, setFulfillMethod]   = useState('delivery');
@@ -258,21 +268,31 @@ export default function CustomerView({ user }) {
   }, [activeTab]);
 
   // ── Fetch orders ────────────────────────────────────────────────────────────
-  const fetchOrders = useCallback(async () => {
-    setOrdLoading(true);
-    try {
-      const res = await api.getMyOrders();
-      if (res.success) setOrders(res.data || []);
-    } catch (e) {
-      // silent
-    } finally {
-      setOrdLoading(false);
-    }
-  }, []);
-
   useEffect(() => {
-    if (activeTab === 'orders') fetchOrders();
-  }, [activeTab, fetchOrders]);
+    setOrdLoading(true);
+    if (activeTab !== 'orders') return;
+    let current = true;
+    setOrdError('');
+    api.getMyOrders({ page: orderPage, limit: 20 })
+      .then(res => {
+        if (!current) return;
+        if (!res?.success || !Array.isArray(res.data)) throw new Error('Unable to load your orders.');
+        const pages = Number.isSafeInteger(res.pages) ? Math.max(1, res.pages) : 1;
+        setOrderPages(pages);
+        if (orderPage > pages) {
+          setOrderPage(pages);
+          return;
+        }
+        setOrders(res.data);
+        setOrdLoading(false);
+      })
+      .catch(err => {
+        if (!current) return;
+        setOrdError(err.message || 'Unable to load your orders.');
+        setOrdLoading(false);
+      });
+    return () => { current = false; };
+  }, [activeTab, orderPage, orderRetry]);
 
   // ── Cart helpers ────────────────────────────────────────────────────────────
   const handleAddToCart = (product, variantIdx) => {
@@ -321,6 +341,7 @@ export default function CustomerView({ user }) {
 
   // ── Form reset helper ────────────────────────────────────────────────────────
   const resetCheckoutForm = () => {
+    setOrderPage(1);
     setDeliveryDate(''); setTimeSlot(''); setCakeMessage('');
     setGreetingNote(''); setDietaryNote(''); setRecipientName('');
     setRecipientPhone(''); setStreet(''); setCity(''); setPincode('');
@@ -690,7 +711,7 @@ export default function CustomerView({ user }) {
                   <div style={{ fontWeight: 800, fontSize: 17, color: C.dark, marginBottom: 20 }}>Complete Your Order</div>
 
                   {checkoutError && (
-                    <div style={{ background: '#FFEBEE', color: '#B71C1C', borderRadius: 8, padding: '10px 14px', marginBottom: 16, fontSize: 13, fontWeight: 500 }}>
+                    <div role="alert" style={{ background: '#FFEBEE', color: '#B71C1C', borderRadius: 8, padding: '10px 14px', marginBottom: 16, fontSize: 13, fontWeight: 500 }}>
                       ⚠️ {checkoutError}
                     </div>
                   )}
@@ -711,7 +732,7 @@ export default function CustomerView({ user }) {
                       <label style={labelStyle}>{fulfillMethod === 'delivery' ? 'Delivery' : 'Pickup'} Date *</label>
                       <input
                         type="date"
-                        min={today}
+                        min={bakeryCalendar.format(new Date())}
                         value={deliveryDate}
                         onChange={e => setDeliveryDate(e.target.value)}
                         required
@@ -800,7 +821,7 @@ export default function CustomerView({ user }) {
                             </div>
                             <div style={{ flex: 1 }}>
                               <label style={labelStyle}>Pincode *</label>
-                              <input type="text" value={pincode} onChange={e => setPincode(e.target.value)} placeholder="6-digit" required style={inputStyle} />
+                              <input type="text" value={pincode} onChange={e => setPincode(e.target.value)} placeholder="6-digit" inputMode="numeric" required style={inputStyle} />
                             </div>
                           </div>
                         </div>
@@ -869,11 +890,31 @@ export default function CustomerView({ user }) {
           <div>
             <h2 style={{ color: C.dark, fontWeight: 800, fontSize: 22, marginBottom: 20 }}>📋 My Orders</h2>
 
-            {ordLoading && (
-              <div style={{ textAlign: 'center', padding: 60, color: C.muted, fontSize: 16 }}>Loading your orders…</div>
+            {orderPages > 1 && (
+              <nav aria-label="Order history pages" style={{ display: 'flex', alignItems: 'center',
+                gap: 12, flexWrap: 'wrap', marginBottom: 20, color: C.dark }}>
+                <button type="button" disabled={ordLoading || orderPage === 1}
+                  style={historyButton(ordLoading || orderPage === 1)}
+                  onClick={() => setOrderPage(orderPage - 1)}>Previous</button>
+                <span aria-live="polite">Page {orderPage} of {orderPages}</span>
+                <button type="button" disabled={ordLoading || orderPage === orderPages}
+                  style={historyButton(ordLoading || orderPage === orderPages)}
+                  onClick={() => setOrderPage(orderPage + 1)}>Next</button>
+              </nav>
             )}
 
-            {!ordLoading && orders.length === 0 && (
+            {ordLoading && (
+              <div role="status" style={{ textAlign: 'center', padding: 60, color: C.muted, fontSize: 16 }}>Loading your orders…</div>
+            )}
+
+            {!ordLoading && ordError && (
+              <div role="alert" style={{ color: C.dark, display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+                {ordError}
+                <button type="button" style={historyButton(false)} onClick={() => setOrderRetry(n => n + 1)}>Retry</button>
+              </div>
+            )}
+
+            {!ordLoading && !ordError && orders.length === 0 && (
               <div style={{ textAlign: 'center', padding: 80, color: C.muted }}>
                 <div style={{ fontSize: 56, marginBottom: 14 }}>📋</div>
                 <div style={{ fontSize: 16, fontWeight: 600, marginBottom: 8 }}>No orders yet</div>
@@ -887,7 +928,7 @@ export default function CustomerView({ user }) {
               </div>
             )}
 
-            {!ordLoading && orders.length > 0 && (
+            {!ordLoading && !ordError && orders.length > 0 && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
                 {orders.map(ord => {
                   const meta   = STATUS_META[ord.orderStatus] || { label: ord.orderStatus, bg: '#F5F5F5', color: '#555' };
@@ -969,4 +1010,5 @@ export default function CustomerView({ user }) {
         )}
       </div>
     </div>
-  );}
+  );
+}
