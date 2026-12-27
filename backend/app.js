@@ -47,13 +47,15 @@ app.use(
       }
     },
     credentials: true,
-    methods: ["GET", "HEAD", "POST", "PUT", "DELETE"],
+    // The matching route supplies its own Allow and CORS methods.
+    methods: [],
+    preflightContinue: true,
     allowedHeaders: ["Content-Type", "Authorization"],
-    exposedHeaders: ["Retry-After"],
+    exposedHeaders: ["Location", "Link", "Allow", "Accept-Patch", "Retry-After", "X-Request-ID"],
   }),
 );
 
-// CORS handles preflights first. Count requests before processing filters or bodies.
+// Count API calls before processing filters or bodies. OPTIONS is free.
 // The routes apply their own access checks and quotas before JSON or multipart parsing.
 app.use("/api", apiLimiter, validateQuery);
 

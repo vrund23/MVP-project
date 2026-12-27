@@ -67,6 +67,12 @@ exports.getOwnerProducts = async (_req, res) => {
   res.set("Cache-Control", "no-store").json({ success: true, count: products.length, data: products });
 };
 
+exports.getOwnerProductById = async (req, res) => {
+  const product = await Product.findById(req.params.id).lean();
+  if (!product) return res.status(404).json({ success: false, message: "Product not found." });
+  res.set("Cache-Control", "no-store").json({ success: true, data: product });
+};
+
 exports.getProductById = async (req, res) => {
   const product = await Product.findById(req.params.id).lean();
 
@@ -89,6 +95,9 @@ const productNumbers = ["leadTimeHours", "cocoaPercentage", "cakeLevels"];
 const productLists = ["dietaryTags", "itemsIncluded"];
 const requiredVariantText = ["variantId", "subtype", "label", "weight", "imageUrl"];
 const variantText = [...requiredVariantText, "servings"];
+const variantFields = [...variantText, "price", "stock"];
+const productFields = [...productText, ...productNumbers, ...productLists, "isAvailable"];
+const patchFields = new Set([...productFields, "variants", "expectedUpdatedAt"]);
 
 function validImageUrl(value) {
   const text = value.trim();
@@ -139,7 +148,7 @@ function readProduct(body, creating = false) {
   if ((creating || variants !== undefined) && !validVariants(variants)) return null;
 
   const input = {};
-  for (const key of [...productText, ...productNumbers, ...productLists, "isAvailable"]) {
+  for (const key of productFields) {
     if (body[key] !== undefined) input[key] = body[key];
   }
   // On edits, null clears only the two optional numeric attributes.
@@ -152,9 +161,8 @@ function readProduct(body, creating = false) {
   }
   if (variants) {
     // Database subdocument IDs belong to the server, including on replacement.
-    const keys = [...variantText, "price", "stock"];
     input.variants = variants.map(v => Object.fromEntries(
-      keys.filter(key => v[key] !== undefined).map(key => [key, v[key]]),
+      variantFields.filter(key => v[key] !== undefined).map(key => [key, v[key]]),
     ));
   }
   return Object.keys(input).length ? input : null;
@@ -172,7 +180,8 @@ exports.createProduct = async (req, res) => {
   if (!input) return invalidProduct(res);
   const product = await Product.create(input);
 
-  res.status(201).json({
+  const collection = product.isAvailable ? "/api/products" : "/api/products/owner/catalog";
+  res.location(`${collection}/${product._id}`).status(201).json({
     success: true,
     message: "Product successfully created.",
     data: product,
@@ -182,6 +191,13 @@ exports.createProduct = async (req, res) => {
 exports.updateProduct = async (req, res) => {
   const input = readProduct(req.body);
   if (!input) return invalidProduct(res);
+  // Reject an unsupported patch as a whole, including misspelled variant fields.
+  if (req.method === "PATCH" && (
+    Object.keys(req.body).some(key => !patchFields.has(key)) ||
+    req.body.variants?.some(v => Object.keys(v).some(key => !variantFields.includes(key)))
+  )) {
+    return res.status(400).json({ success: false, message: "Unsupported product update field." });
+  }
   const product = await productService.updateProduct(req.params.id, input, req.body.expectedUpdatedAt);
 
   if (!product) {

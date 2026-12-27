@@ -62,7 +62,7 @@ exports.register = async (req, res) => {
   const token = issueToken(user);
 
   // 3. Send Success Response
-  res.status(201).json({
+  res.location('/api/auth/me').status(201).json({
     success: true,
     message: 'Account registered successfully.',
     token,

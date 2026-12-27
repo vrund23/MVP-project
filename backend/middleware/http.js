@@ -30,6 +30,7 @@ const parseJson = express.json({
 });
 
 function requireObject(req, res, next) {
+  if (req.method === 'PATCH') res.set('Accept-Patch', 'application/json');
   const isJson = req.is('application/json');
   if (isJson === null || req.get('Content-Length') === '0') {
     return fail(res, 400, 'A JSON request body is required.');
@@ -46,12 +47,18 @@ function requireObject(req, res, next) {
 // Express flattens the pair at the existing requireJson position on each route.
 const requireJson = [parseJson, requireObject];
 
-// Register after the real handlers so Express can handle HEAD through GET.
+// Fall through here after real handlers. Share one method list between
+// discovery, browser preflight, and 405 responses (GET also serves HEAD).
 function methodNotAllowed(...methods) {
   if (methods.includes('GET')) methods.push('HEAD');
   const allow = [...methods, 'OPTIONS'].join(', ');
   return (req, res) => {
     res.set('Allow', allow);
+    if (methods.includes('PATCH')) res.set('Accept-Patch', 'application/json');
+    if (req.method === 'OPTIONS') {
+      if (req.get('Origin')) res.set('Access-Control-Allow-Methods', allow);
+      return res.status(204).end();
+    }
     return fail(res, 405, 'Method not allowed for this endpoint.');
   };
 }
@@ -64,6 +71,9 @@ function notFound(req, res) {
 function handleError(err, req, res, next) {
   if (res.headersSent) return next(err);
   res.set('Cache-Control', 'no-store');
+  // Serialization can fail after a handler sets success-only navigation headers.
+  res.removeHeader('Location');
+  res.removeHeader('Link');
   // Catalog serialization can fail after stripping per-request response headers.
   if (req.context) res.set('X-Request-ID', req.context.requestId);
 

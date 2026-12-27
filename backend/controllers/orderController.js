@@ -10,7 +10,7 @@ function badRequest(res, message) {
 
 exports.createOrder = async (req, res) => {
   const order = await orderService.createOrder(req.user, req.body);
-  res.status(201).json({
+  res.location(`/api/orders/${order._id}`).status(201).json({
     success: true,
     message: "Order placed successfully.",
     data: order,
@@ -36,12 +36,20 @@ exports.getMyOrders = async (req, res) => {
     Order.countDocuments(filter),
   ]);
 
+  const pages = Math.ceil(total / limit);
+  const pageUrl = number => `/api/orders/my-orders?page=${number}&limit=${limit}`;
+  const links = {};
+  if (page > 1 && pages) links.prev = pageUrl(Math.min(page - 1, pages));
+  if (page < pages) links.next = pageUrl(page + 1);
+  if (links.prev || links.next) res.links(links);
+
   res.status(200).json({
     success: true,
     count: orders.length,
     total,
     page,
-    pages: Math.ceil(total / limit),
+    limit,
+    pages,
     data: orders,
   });
 };
@@ -110,10 +118,10 @@ exports.getAllOrders = async (req, res) => {
   });
 };
 
-// @desc    Advance kitchen order status
-// @route   PUT /api/orders/:id/status
-// @access  Private/Owner
 exports.updateOrderStatus = async (req, res) => {
+  if (req.method === "PATCH" && Object.keys(req.body).some(key => !["orderStatus", "paymentStatus"].includes(key))) {
+    return badRequest(res, "Only orderStatus and paymentStatus can be updated here.");
+  }
   const updated = await orderService.updateOrderStatus(req.params.id, req.user, req.body);
   res.status(200).json({
     success: true,
@@ -124,9 +132,6 @@ exports.updateOrderStatus = async (req, res) => {
   });
 };
 
-// @desc    Cancel order & restock inventory
-// @route   PUT /api/orders/:id/cancel
-// @access  Private (Customer or Owner)
 exports.cancelOrder = async (req, res) => {
   const updated = await orderService.cancelOrder(req.params.id, req.user, req.body.reason);
   res.status(200).json({

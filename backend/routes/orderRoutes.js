@@ -15,21 +15,25 @@ const {
 const { protect, authorize } = require('../middleware/auth');
 const { checkoutLimiter } = require('../middleware/rateLimiter');
 
-// All order operations require valid authentication
-router.use(protect);
-
-// Customer & Shared Routes
-router.post('/', checkoutLimiter, requireJson, createOrder);
-router.get('/my-orders', getMyOrders);
-router.get('/:id', getOrderById);
-router.put('/:id/cancel', requireJson, cancelOrder);
-
-// Owner-Only Operational Routes
-router.get('/', authorize('owner'), getAllOrders);
-router.put('/:id/status', authorize('owner'), requireJson, updateOrderStatus);
-
+// Guard every operation, leaving method discovery free of login and checkout quotas.
+const ownerOnly = [protect, authorize('owner')];
+router.post('/', protect, checkoutLimiter, requireJson, createOrder);
+router.get('/', ownerOnly, getAllOrders);
 router.all('/', methodNotAllowed('GET', 'POST'));
-router.all('/:id', methodNotAllowed('GET'));
-router.all(['/:id/status', '/:id/cancel'], methodNotAllowed('PUT'));
+
+// Resolve this collection before the dynamic order ID for every method.
+router.get('/my-orders', protect, getMyOrders);
+router.all('/my-orders', methodNotAllowed('GET'));
+
+router.get('/:id', protect, getOrderById);
+router.patch('/:id', ownerOnly, requireJson, updateOrderStatus);
+router.all('/:id', methodNotAllowed('GET', 'PATCH'));
+
+// Only the cancellation operation can restore stock. Old clients use /cancel
+// and /status, which share the same handlers and access checks.
+router.put('/:id/cancellation', protect, requireJson, cancelOrder);
+router.put('/:id/cancel', protect, requireJson, cancelOrder);
+router.put('/:id/status', ownerOnly, requireJson, updateOrderStatus);
+router.all(['/:id/cancellation', '/:id/cancel', '/:id/status'], methodNotAllowed('PUT'));
 
 module.exports = router;

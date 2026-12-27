@@ -11,11 +11,8 @@ const {
 
 const { protect } = require('../middleware/auth');
 
-// Both routes require an authenticated user
-router.use(protect);
-
-router.post('/create-order', checkoutLimiter, requireJson, createRazorpayOrder);
-router.post('/verify', checkoutLimiter, requireJson, verifyPayment);
+router.post('/create-order', protect, checkoutLimiter, requireJson, createRazorpayOrder);
+router.post('/verify', protect, checkoutLimiter, requireJson, verifyPayment);
 
 router.all(['/create-order', '/verify'], methodNotAllowed('POST'));
 

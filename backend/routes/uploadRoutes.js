@@ -13,17 +13,16 @@ const {
 const { protect, authorize } = require('../middleware/auth');
 
 // All upload routes are Owner-Only
-router.use(protect);
-router.use(authorize('owner'));
+const ownerOnly = [protect, authorize('owner')];
 
 // Single file upload (field name: "image")
-router.post('/single', upload.singleImage, uploadSingleImage);
+router.post('/single', ownerOnly, upload.singleImage, uploadSingleImage);
 
 // Multiple files upload (field name: "images", max 5 files)
-router.post('/multiple', upload.multipleImages, uploadMultipleImages);
+router.post('/multiple', ownerOnly, upload.multipleImages, uploadMultipleImages);
 
 // Delete asset
-router.delete('/:publicId', deleteImage);
+router.delete('/:publicId', ownerOnly, deleteImage);
 
 // The DELETE /:publicId route also matches the two literal POST paths.
 router.all(['/single', '/multiple'], methodNotAllowed('POST', 'DELETE'));

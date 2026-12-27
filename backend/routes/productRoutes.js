@@ -5,6 +5,7 @@ const { requireJson, methodNotAllowed } = require('../middleware/http');
 const {
   getProducts,
   getOwnerProducts,
+  getOwnerProductById,
   getProductById,
   createProduct,
   updateProduct,
@@ -22,15 +23,18 @@ router.get('/:id', getProductById);
 // ==========================================
 // OWNER ONLY ACCESS (Full CRUD)
 // ==========================================
-router.get('/owner/catalog', protect, authorize('owner'), getOwnerProducts);
-router.all('/owner/catalog', methodNotAllowed('GET'));
+const ownerOnly = [protect, authorize('owner')];
+router.get('/owner/catalog', ownerOnly, getOwnerProducts);
+router.get('/owner/catalog/:id', ownerOnly, getOwnerProductById);
+router.all(['/owner/catalog', '/owner/catalog/:id'], methodNotAllowed('GET'));
 
-// Only users with role === 'owner' can create, update, or soft-delete items
-router.post('/', protect, authorize('owner'), requireJson, createProduct);
-router.put('/:id', protect, authorize('owner'), requireJson, updateProduct);
-router.delete('/:id', protect, authorize('owner'), deleteProduct);
+router.post('/', ownerOnly, requireJson, createProduct);
+router.patch('/:id', ownerOnly, requireJson, updateProduct);
+// Existing clients use PUT for partial edits.
+router.put('/:id', ownerOnly, requireJson, updateProduct);
+router.delete('/:id', ownerOnly, deleteProduct);
 
 router.all('/', methodNotAllowed('GET', 'POST'));
-router.all('/:id', methodNotAllowed('GET', 'PUT', 'DELETE'));
+router.all('/:id', methodNotAllowed('GET', 'PATCH', 'PUT', 'DELETE'));
 
 module.exports = router;
