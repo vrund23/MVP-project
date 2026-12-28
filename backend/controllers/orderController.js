@@ -32,7 +32,7 @@ exports.getMyOrders = async (req, res) => {
   const filter = { customer: req.user.id };
 
   const [orders, total] = await Promise.all([
-    Order.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit).lean(),
+    Order.find(filter).sort({ createdAt: -1, _id: -1 }).skip(skip).limit(limit).lean(),
     Order.countDocuments(filter),
   ]);
 
@@ -94,7 +94,7 @@ exports.getAllOrders = async (req, res) => {
   const { status, date } = req.query;
   const filter = {};
   if (status !== undefined) {
-     if (!orderStatuses.includes(status)) return badRequest(res, "Specify one valid order status.");
+    if (!orderStatuses.includes(status)) return badRequest(res, "Specify one valid order status.");
     filter.orderStatus = status;
   }
   if (date !== undefined) {
@@ -108,7 +108,7 @@ exports.getAllOrders = async (req, res) => {
 
   const orders = await Order.find(filter)
     .populate("customer", "name email phone")
-    .sort({ createdAt: -1 })
+    .sort({ createdAt: -1, _id: -1 })
     .lean();
 
   res.status(200).json({

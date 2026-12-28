@@ -38,7 +38,7 @@ function requireObject(req, res, next) {
   if (!isJson) {
     return fail(res, 415, 'Content-Type must be application/json.');
   }
-  if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
+  if (!isObject(req.body)) {
     return fail(res, 400, 'The request body must be a JSON object.');
   }
   next();
@@ -96,6 +96,19 @@ function handleError(err, req, res, next) {
   if (err.status === 400 || err instanceof mongoose.Error.CastError ||
       err instanceof mongoose.Error.ValidationError) {
     return fail(res, 400, 'Invalid request data.');
+  }
+  if (err instanceof mongoose.Error.MongooseServerSelectionError ||
+      err instanceof mongoose.mongo.MongoServerSelectionError ||
+      err instanceof mongoose.mongo.MongoNetworkError ||
+      err instanceof mongoose.mongo.MongoOperationTimeoutError ||
+      err instanceof mongoose.mongo.MongoNotConnectedError ||
+      err instanceof mongoose.mongo.MongoTopologyClosedError ||
+      err.name === 'MongoWaitQueueTimeoutError') {
+    // A write can have committed before the connection failed. Never replay it here.
+    const checkout = req.method === 'POST' && req.context?.basePath === '/api/orders';
+    return fail(res, 503, checkout
+      ? 'Service temporarily unavailable. Check your orders before resubmitting checkout.'
+      : 'Service temporarily unavailable.');
   }
   if (err.code === 11000) {
     return fail(res, 409, 'A record with these details already exists.');

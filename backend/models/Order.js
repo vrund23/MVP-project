@@ -151,7 +151,11 @@ const orderSchema = new mongoose.Schema(
   }
 );
 
-orderSchema.index({ customer: 1, createdAt: -1 });
+// The ID breaks ties when several orders share a timestamp.
+orderSchema.index({ customer: 1, createdAt: -1, _id: -1 });
+orderSchema.index({ createdAt: -1, _id: -1 });
+// The variant removal guard uses $elemMatch on a single order line.
+orderSchema.index({ 'items.product': 1, 'items.variantId': 1, orderStatus: 1 });
 orderSchema.index({ orderStatus: 1, 'fulfillment.deliveryDate': 1 });
 
 module.exports = mongoose.model('Order', orderSchema);

@@ -163,7 +163,7 @@ test('authorization and atomic order changes with local MongoDB', async t => {
   await status(cod, { orderStatus: 'out_for_delivery' });
   await status(cod, { orderStatus: 'delivered', paymentStatus: 'paid' });
 
-  const incomplete = await place('cod');
+ const incomplete = await place('cod');
   const broken = await Order.findById(incomplete);
   broken.items.push({ ...broken.items[0].toObject(), variantId: 'missing' });
   await broken.save();
@@ -173,9 +173,8 @@ test('authorization and atomic order changes with local MongoDB', async t => {
   assert.equal((await Order.findById(incomplete)).orderStatus, 'placed');
   await nextTurn();
   assert.equal(cancellationEmails.callCount(), 1, 'a rolled back cancellation must not send a notice');
-  // A second variant sells out after validation but before the first write.
-  // The other variant still has stock, so checking two independent array paths
-  // would be insufficient. Both deductions and the new order must roll back.
+  // Test edits between pricing and the first write. The other variant still has
+  // stock, so checking two independent array paths would be insufficient.
   await require('../middleware/rateLimiter').checkoutLimiter.resetKey('127.0.0.1');
   const [first, second] = product.variants;
   const cart = {
@@ -185,17 +184,21 @@ test('authorization and atomic order changes with local MongoDB', async t => {
   const orderCount = await Order.countDocuments();
   const notices = alerts.mock.callCount();
   const transaction = Order.db.transaction.bind(Order.db);
-  const sellOut = t.mock.method(Order.db, 'transaction', async callback => {
-    await Product.updateOne({ _id: product._id }, { $set: { 'variants.1.stock': 0 } });
-    return transaction(callback);
-  });
-  await request('/orders', buyer.token, cart, 409);
-  assert.equal(sellOut.mock.callCount(), 1);
-  sellOut.mock.restore();
-  assert.equal(await readStock(), previousStock);
+  // A same-priced size change also invalidates the order snapshot. No earlier
+  // deduction or receipt may survive a conflict on the second line.
+  for (const change of [{ 'variants.1.weight': 'Changed size' }, { 'variants.1.stock': 0 }]) {
+    const edit = t.mock.method(Order.db, 'transaction', async callback => {
+      await Product.updateOne({ _id: product._id }, { $set: change });
+      return transaction(callback);
+    });
+    await request('/orders', buyer.token, cart, 409);
+    assert.equal(edit.mock.callCount(), 1);
+    edit.mock.restore();
+    assert.equal(await readStock(), previousStock);
+    assert.equal(await Order.countDocuments(), orderCount);
+    assert.equal(alerts.mock.callCount(), notices);
+  }
   assert.equal((await Product.findById(product.id)).variants[1].stock, 0);
-  assert.equal(await Order.countDocuments(), orderCount);
-  assert.equal(alerts.mock.callCount(), notices);
 
   // Race two carts for the last unit. Only one may complete and send a receipt.
   await Product.updateOne({ _id: product._id }, { $set: { 'variants.1.stock': 1 } });

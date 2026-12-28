@@ -1,5 +1,6 @@
 const express = require("express");
 const { requestContext } = require("./middleware/requestContext");
+const { databaseReady } = require("./config/database");
 const { writeJson } = require("./serialization");
 const { validateQuery, methodNotAllowed, notFound, handleError } = require("./middleware/http");
 const cors = require("cors");
@@ -78,6 +79,14 @@ app.get("/api/health", (req, res) => {
   res.status(200).json({ status: "healthy", timestamp: new Date() });
 });
 app.all("/api/health", methodNotAllowed("GET"));
+
+// Health is process liveness. Readiness additionally requires a writable database.
+app.get("/api/ready", async (_req, res) => {
+  const ready = await databaseReady().catch(() => false);
+  if (!ready) return res.status(503).json({ success: false, status: "unavailable" });
+  res.status(200).json({ success: true, status: "ready" });
+});
+app.all("/api/ready", methodNotAllowed("GET"));
 
 app.use(notFound);
 app.use(handleError);

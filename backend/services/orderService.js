@@ -150,18 +150,21 @@ async function createOrder(customer, input) {
   });
   await order.validate();
 
-  // Recheck availability and the selected variant at the write. Throwing aborts
-  // the entire cart, including earlier lines, if stock or pricing has changed.
+  // Match the priced snapshot at reservation time, including same-price size edits.
+  // A conflict on any line rolls back the entire cart.
   await Order.db.transaction(async session => {
     for (const item of snapshots) {
       const lead = products.get(String(item.product)).leadTimeHours ?? 0;
       const result = await Product.updateOne(
         {
           _id: item.product,
+          title: item.title,
           isAvailable: true,
           leadTimeHours: lead === 0 ? { $in: [0, null] } : lead,
           variants: { $elemMatch: {
-            variantId: item.variantId, price: item.price, stock: { $gte: item.quantity },
+            variantId: item.variantId, label: item.variantLabel,
+            weight: item.weight, imageUrl: item.imageUrl,
+            price: item.price, stock: { $gte: item.quantity },
           } },
         },
         { $inc: { "variants.$.stock": -item.quantity } },

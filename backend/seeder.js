@@ -1,7 +1,7 @@
 'use strict';
 
 const mongoose = require('mongoose');
-const Product = require('./models/Product');
+const { connectDatabase } = require('./config/database');
 
 const bundled = require('./data/catalog.json');
 // A fixed 12-byte ObjectId for the first bundled product makes simultaneous
@@ -9,6 +9,7 @@ const bundled = require('./data/catalog.json');
 const seedId = new mongoose.Types.ObjectId(bundled[0]?._id ?? Buffer.from('catalog-seed'));
 
 async function seedCatalog(catalog = bundled) {
+  const Product = require('./models/Product');
   await Product.init();
   try {
     return await Product.db.transaction(async session => {
@@ -31,15 +32,8 @@ async function seedCatalog(catalog = bundled) {
 
 async function main() {
   require('dotenv').config({ path: require('node:path').join(__dirname, '.env') });
-  if (!process.env.MONGODB_URI) {
-    console.error('Set MONGODB_URI before seeding the catalog.');
-    process.exitCode = 1;
-    return;
-  }
-
   try {
-    require('node:dns').setServers(['8.8.8.8', '8.8.4.4']);
-    await mongoose.connect(process.env.MONGODB_URI);
+    await connectDatabase();
     const count = await seedCatalog();
     console.log(count ? `Seeded ${count} products.` : 'Skipped seeding because products already exist.');
   } finally {
