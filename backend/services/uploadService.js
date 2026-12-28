@@ -9,10 +9,7 @@ const ServiceError = require('./ServiceError');
 
 const catalogFolder = 'bakery_catalog';
 
-async function uploadImage(buffer, created) {
-  const name = randomUUID();
-  const publicId = catalogFolder + '/' + name;
-  const response = Promise.withResolvers();
+async function writeImage(buffer, name, response) {
   const stream = uploader.upload_stream({
     folder: catalogFolder,
     public_id: name,
@@ -21,16 +18,26 @@ async function uploadImage(buffer, created) {
     transformation: [{ width: 1000, height: 1000, crop: 'limit', quality: 'auto' }],
   }, (error, result) => error ? response.reject(error) : response.resolve(result));
 
-  // The stream can fail independently of the Cloudinary response callback.
-  const [result] = await Promise.all([
-    response.promise,
-    pipeline(streamifier.createReadStream(buffer), stream),
-  ]);
-  if (result?.public_id !== publicId || result.error || result.existing || result.overwritten) {
-    throw new Error('Unexpected catalog asset');
+  await pipeline(streamifier.createReadStream(buffer), stream);
+}
+
+async function uploadImage(buffer, trackCreated) {
+  const name = randomUUID();
+  const publicId = catalogFolder + '/' + name;
+  const response = Promise.withResolvers();
+  // A provider acknowledgement can arrive before or after a stream failure.
+  // Track only confirmed new assets, independently of the stream outcome.
+  const confirmed = response.promise.then(result => {
+    if (result?.public_id !== publicId || result.error || result.existing || result.overwritten) {
+      throw new Error('Unexpected catalog asset');
+    }
+    trackCreated(publicId);
+    return result;
+  });
+  const [result] = await Promise.all([confirmed, writeImage(buffer, name, response)]);
+  if (result.format !== 'webp' || !Number.isSafeInteger(result.bytes) || result.bytes <= 0) {
+    throw new Error('Invalid catalog asset metadata');
   }
-  // Only assets confirmed as newly created by this operation can be rolled back.
-  created.push(publicId);
   const imageUrl = result.secure_url;
   const url = typeof imageUrl === 'string' && URL.parse(imageUrl);
   if (!url || url.protocol !== 'https:' || url.username || url.password ||
@@ -40,18 +47,30 @@ async function uploadImage(buffer, created) {
   return { imageUrl, publicId, format: result.format, bytes: result.bytes };
 }
 
+async function cleanup(ids) {
+  const results = await Promise.allSettled(ids.map(async id => (await uploader.destroy(id))?.result));
+  if (results.some(item => item.status === 'rejected' || !['ok', 'not found'].includes(item.value))) {
+    console.error('Catalog upload cleanup failed', requestLogFields());
+  }
+}
+
 exports.uploadImages = async buffers => {
   const created = [];
-  // Wait for late successes before cleaning up a failed batch.
-  const results = await Promise.allSettled(buffers.map(buffer => uploadImage(buffer, created)));
+  let failed = false;
+  function trackCreated(id) {
+    // A failed stream may never get a callback. Clean up late successes without
+    // keeping the HTTP request open to wait for them.
+    if (failed) void cleanup([id]);
+    else created.push(id);
+  }
+
+  const results = await Promise.allSettled(buffers.map(buffer => uploadImage(buffer, trackCreated)));
   if (results.every(result => result.status === 'fulfilled')) {
     return results.map(result => result.value);
   }
 
-  const cleanup = await Promise.allSettled(created.map(async id => uploader.destroy(id)));
-  if (cleanup.some(item => item.status === 'rejected' || !['ok', 'not found'].includes(item.value?.result))) {
-    console.error('Catalog upload cleanup failed', requestLogFields());
-  }
+  failed = true;
+  await cleanup(created);
   throw new ServiceError(502, 'Image upload failed. Please try again.');
 };
 

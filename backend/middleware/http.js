@@ -67,9 +67,25 @@ function notFound(req, res) {
   return fail(res, 404, 'Endpoint not found.');
 }
 
+function databaseUnavailable(err) {
+  const driver = mongoose.mongo;
+  return err instanceof mongoose.Error.MongooseServerSelectionError ||
+    err instanceof driver.MongoServerSelectionError ||
+    err instanceof driver.MongoNetworkError ||
+    err instanceof driver.MongoOperationTimeoutError ||
+    err instanceof driver.MongoNotConnectedError ||
+    err instanceof driver.MongoTopologyClosedError ||
+    err.name === 'MongoWaitQueueTimeoutError' ||
+    (err instanceof driver.MongoError &&
+      (err.hasErrorLabel('UnknownTransactionCommitResult') || err.hasErrorLabel('TransientTransactionError')));
+}
+
 // Express 5 forwards rejected async handlers here. Never return raw exceptions.
 function handleError(err, req, res, next) {
-  if (res.headersSent) return next(err);
+  // Express's final handler would log the raw exception. A partial response
+  // cannot be repaired. Close it and let requestContext log the interruption.
+  if (res.destroyed || res.writableEnded) return;
+  if (res.headersSent) return res.destroy();
   res.set('Cache-Control', 'no-store');
   // Serialization can fail after a handler sets success-only navigation headers.
   res.removeHeader('Location');
@@ -97,24 +113,18 @@ function handleError(err, req, res, next) {
       err instanceof mongoose.Error.ValidationError) {
     return fail(res, 400, 'Invalid request data.');
   }
-  if (err instanceof mongoose.Error.MongooseServerSelectionError ||
-      err instanceof mongoose.mongo.MongoServerSelectionError ||
-      err instanceof mongoose.mongo.MongoNetworkError ||
-      err instanceof mongoose.mongo.MongoOperationTimeoutError ||
-      err instanceof mongoose.mongo.MongoNotConnectedError ||
-      err instanceof mongoose.mongo.MongoTopologyClosedError ||
-      err.name === 'MongoWaitQueueTimeoutError') {
-    // A write can have committed before the connection failed. Never replay it here.
-    const checkout = req.method === 'POST' && req.context?.basePath === '/api/orders';
-    return fail(res, 503, checkout
-      ? 'Service temporarily unavailable. Check your orders before resubmitting checkout.'
-      : 'Service temporarily unavailable.');
-  }
   if (err.code === 11000) {
     return fail(res, 409, 'A record with these details already exists.');
   }
 
-  return fail(res, 500, 'Unable to complete your request. Please try again later.');
+  const status = databaseUnavailable(err) ? 503 : 500;
+  // A write can have committed even if the response or transaction acknowledgement failed.
+  if (req.method === 'POST' && req.context?.basePath === '/api/orders') {
+    return fail(res, status, 'Unable to confirm checkout. Check your orders before resubmitting.');
+  }
+  return fail(res, status, status === 503
+    ? 'Service temporarily unavailable.'
+    : 'Unable to complete your request.');
 }
 
 module.exports = { validateQuery, requireJson, methodNotAllowed, notFound, handleError };
