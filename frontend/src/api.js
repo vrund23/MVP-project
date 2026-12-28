@@ -1,7 +1,7 @@
 // frontend/src/api.js
 // ─── Central API Client — wired to the real backend (Blocks 1-5) ────────────
 
-const BASE_URL = (import.meta.env.VITE_API_URL || 'http://localhost:5000/api').replace(/\/+$/, '');
+const BASE_URL = (import.meta.env?.VITE_API_URL || 'http://localhost:5000/api').replace(/\/+$/, '');
 
 // ─── Token Helpers ──────────────────────────────────────────────────────────
 const getToken = () => localStorage.getItem('m_token');
@@ -17,7 +17,7 @@ async function request(url, options) {
   return response;
 }
 
-/** Headers for requests WITH a JSON body (POST / PUT) */
+/** Headers for requests WITH a JSON body (POST / PATCH / PUT) */
 const authHeaders = () => ({
   'Content-Type': 'application/json',
   Authorization: `Bearer ${getToken()}`,
@@ -86,7 +86,7 @@ export const api = {
   getMe: () =>
     request(`${BASE_URL}/auth/me`, { headers: noBodyAuthHeaders() }).then(handleResponse),
 
-// ── Products ──────────────────────────────────────────────────────────────
+  // ── Products ──────────────────────────────────────────────────────────────
   // GET /api/products?category=&subcategory=&badge=&search=
   // Returns { success, count, data: Product[] }
   getProducts: (params = {}) =>
@@ -98,7 +98,7 @@ export const api = {
       headers: noBodyAuthHeaders(),
       cache: 'no-store',
     }).then(handleResponse),
-    
+
   // GET /api/products/:id
   getProductById: (id) =>
     request(`${BASE_URL}/products/${id}`, { cache: 'no-cache' }).then(handleResponse),
@@ -111,10 +111,10 @@ export const api = {
       body: JSON.stringify(payload),
     }).then(handleResponse),
 
-    // PUT /api/products/:id  (owner only)
+  // PATCH /api/products/:id  (owner only)
   updateProduct: (id, payload) =>
     request(`${BASE_URL}/products/${id}`, {
-      method: 'PUT',
+      method: 'PATCH',
       headers: authHeaders(),
       body: JSON.stringify(payload),
     }).then(handleResponse),
@@ -130,15 +130,15 @@ export const api = {
   // POST /api/orders  (authenticated)
   // Payload: { items:[{productId,variantId,quantity}], customizations, fulfillment, paymentMethod }
   // Returns { success, message, data: Order }
-  createOrder: (payload) =>
+  createOrder: (payload, checkoutKey) =>
     request(`${BASE_URL}/orders`, {
       method: 'POST',
-      headers: authHeaders(),
+      headers: { ...authHeaders(), ...(checkoutKey && { 'Idempotency-Key': checkoutKey }) },
       body: JSON.stringify(payload),
     }).then(handleResponse),
 
-  // GET /api/orders/my-orders  (authenticated customer)
-  // Returns { success, count, data: Order[] }
+  // GET /api/orders/my-orders?page=&limit=  (authenticated customer)
+  // Returns { success, count, total, page, limit, pages, data: Order[] }
   getMyOrders: ({ page, limit } = {}) =>
     request(`${BASE_URL}/orders/my-orders${qs({ page, limit })}`, {
       headers: noBodyAuthHeaders(),
@@ -150,14 +150,14 @@ export const api = {
       headers: noBodyAuthHeaders(),
     }).then(handleResponse),
 
-    // GET /api/orders?status=&date=  (owner only)
+  // GET /api/orders?status=&date=  (owner only)
   // Returns { success, count, data: Order[] } — customer is populated
   getAllOrders: (params = {}) =>
     request(`${BASE_URL}/orders${qs(params)}`, {
       headers: noBodyAuthHeaders(),
     }).then(handleResponse),
 
-  /// PATCH /api/orders/:id  (owner only)
+  // PATCH /api/orders/:id  (owner only)
   // Body: { orderStatus?, paymentStatus? }
   updateOrderStatus: (id, orderStatus, paymentStatus) =>
     request(`${BASE_URL}/orders/${id}`, {
@@ -170,7 +170,7 @@ export const api = {
       ),
     }).then(handleResponse),
 
-    // PUT /api/orders/:id/cancellation  (owner or customer, only before in_kitchen)
+  // PUT /api/orders/:id/cancellation  (owner or customer, only before in_kitchen)
   // Body: { reason? }
   cancelOrder: (id, reason) =>
     request(`${BASE_URL}/orders/${id}/cancellation`, {
@@ -214,3 +214,4 @@ export const api = {
 };
 
 export default api;
+

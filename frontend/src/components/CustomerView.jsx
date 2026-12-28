@@ -1,5 +1,6 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect } from 'react';
 import api from '../api';
+import { createCheckout, canPay } from '../checkout';
 import ConfirmAction from './ConfirmAction';
 
 // ─── Brand Tokens ────────────────────────────────────────────────────────────
@@ -245,6 +246,9 @@ export default function CustomerView({ user }) {
   const [paymentMethod, setPaymentMethod]   = useState('cod');
   const [checkoutError, setCheckoutError]   = useState('');
   const [checkoutLoading, setCheckoutLoading] = useState(false);
+  const [checkout] = useState(() => createCheckout(user?.id || user?._id));
+  const [payingId, setPayingId] = useState(null);
+  const [paymentError, setPaymentError] = useState(null);
   const [placedOrder,   setPlacedOrder]     = useState(null);
 
   // ── Fetch products ──────────────────────────────────────────────────────────
@@ -296,6 +300,7 @@ export default function CustomerView({ user }) {
 
   // ── Cart helpers ────────────────────────────────────────────────────────────
   const handleAddToCart = (product, variantIdx) => {
+    setPlacedOrder(null);
     const variant = product.variants[variantIdx];
     setCart(prev => {
       const idx = prev.findIndex(
@@ -397,22 +402,40 @@ export default function CustomerView({ user }) {
         },
         modal: {
           ondismiss: () => {
-            reject(new Error('Payment cancelled. Your order is saved — you can retry payment from My Orders.'));
+            reject(new Error('Payment window closed. Your order is saved.'));
           },
         },
       };
 
-      const rzp = new window.Razorpay(options);
-      rzp.on('payment.failed', (resp) => {
-        reject(new Error(resp.error?.description || 'Payment failed. Please try again.'));
-      });
-      rzp.open();
+      if (!window.Razorpay) return reject(new Error('The payment window could not load.'));
+      // Razorpay can retry a failed payment inside the same window. Only settle
+      // on success or dismissal so a later success still reaches verification.
+      new window.Razorpay(options).open();
     });
+  };
+
+  const payOrder = async order => {
+    setPayingId(order._id);
+    setPaymentError(null);
+    try {
+      const paid = await checkout.pay(order._id, data => openRazorpayCheckout(data, order));
+      setOrders(prev => prev.map(row => row._id === paid._id ? paid : row));
+      return paid;
+    } catch (error) {
+      const message = checkout.needsVerification(order._id)
+        ? 'Payment verification is pending. Retry verification here. If your account was debited, do not pay again.'
+        : error.message || 'Unable to start payment. Your order is saved.';
+      setPaymentError({ id: order._id, message });
+      return null;
+    } finally {
+      setPayingId(null);
+    }
   };
 
   // ── Place order (COD or Online) ─────────────────────────────────────────────
   const handlePlaceOrder = async (e) => {
     e.preventDefault();
+    if (checkoutLoading || payingId) return;
     setCheckoutError('');
 
     if (cart.length === 0) { setCheckoutError('Your cart is empty.'); return; }
@@ -428,55 +451,23 @@ export default function CustomerView({ user }) {
       }
     }
 
-    const payload = buildOrderPayload();
     setCheckoutLoading(true);
-
+    setPaymentError(null);
     try {
-      // Step 1: Create the order on backend (stock is atomically decremented here)
-      const orderRes = await api.createOrder(payload);
-      if (!orderRes.success) {
-        setCheckoutError(orderRes.message || 'Order failed. Please try again.');
-        return;
-      }
-
-      const createdOrder = orderRes.data;
-
-      // ── COD Flow: order is done ─────────────────────────────────────────
-      if (paymentMethod === 'cod') {
-        setPlacedOrder(createdOrder);
-        setCart([]);
-        resetCheckoutForm();
-        return;
-      }
-
-      // ── Online Payment Flow (Razorpay) ──────────────────────────────────
-      // Step 2: Create Razorpay gateway order
-      const rzpRes = await api.createRazorpayOrder(createdOrder._id);
-      if (!rzpRes.success) {
-        setCheckoutError(rzpRes.message || 'Could not initiate payment gateway. Please try again.');
-        return;
-      }
-
-      // Step 3: Open Razorpay checkout modal
-      const rzpResponse = await openRazorpayCheckout(rzpRes.data, createdOrder);
-
-      // Step 4: Verify payment signature with backend
-      const verifyRes = await api.verifyPayment({
-        internalOrderId:    createdOrder._id,
-        razorpay_order_id:  rzpResponse.razorpay_order_id,
-        razorpay_payment_id: rzpResponse.razorpay_payment_id,
-        razorpay_signature: rzpResponse.razorpay_signature,
-      });
-
-      if (verifyRes.success) {
-        setPlacedOrder(verifyRes.data);
-        setCart([]);
-        resetCheckoutForm();
+      const created = await checkout.place(buildOrderPayload());
+      // The order already owns its stock. A dismissed or unavailable payment
+      // window must leave a payable order, never a second checkout submission.
+      const saved = canPay(created) ? await payOrder(created) : created;
+      setCart([]);
+      resetCheckoutForm();
+      if (!saved || saved.orderStatus === 'cancelled' ||
+          (paymentMethod !== 'cod' && saved.payment?.status !== 'paid')) {
+        setActiveTab('orders');
       } else {
-        setCheckoutError(verifyRes.message || 'Payment verification failed. Contact support.');
+        setPlacedOrder(saved);
       }
     } catch (err) {
-      setCheckoutError(err?.message || 'Order failed. Please try again.');
+      setCheckoutError(err?.status ? err.message : 'Order status unknown. Check My Orders or submit the same cart again.');
     } finally {
       setCheckoutLoading(false);
     }
@@ -553,7 +544,7 @@ export default function CustomerView({ user }) {
         {tabs.map(tab => {
           if (tab.id === 'cart') {
             return (
-              <button key="cart" onClick={() => setActiveTab('cart')} style={tabStyle('cart')}>
+              <button key="cart" disabled={checkoutLoading || !!payingId} onClick={() => setActiveTab('cart')} style={tabStyle('cart')}>
                 🛒 Cart
                 {cartCount > 0 && (
                   <span style={{
@@ -568,7 +559,7 @@ export default function CustomerView({ user }) {
             );
           }
           return (
-            <button key={tab.id} onClick={() => setActiveTab(tab.id)} style={tabStyle(tab.id)}>
+            <button key={tab.id} disabled={checkoutLoading || !!payingId} onClick={() => setActiveTab(tab.id)} style={tabStyle(tab.id)}>
               {tab.label}
             </button>
           );
@@ -610,7 +601,7 @@ export default function CustomerView({ user }) {
               </div>
             )}
 
-            {!prodLoading && products.length > 0 && (
+            {!prodLoading && !prodError && products.length > 0 && (
               <div style={{
                 display: 'grid',
                 gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))',
@@ -687,20 +678,20 @@ export default function CustomerView({ user }) {
 
                       {/* Qty Controls */}
                       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
-                        <button onClick={() => changeQty(idx, -1)}
+                        <button disabled={checkoutLoading} onClick={() => changeQty(idx, -1)}
                           style={{ width: 28, height: 28, borderRadius: 8, border: `1px solid ${C.border}`, background: '#fff', cursor: 'pointer', fontWeight: 700, fontSize: 16, color: C.dark, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>−</button>
                         <span style={{ fontWeight: 700, fontSize: 14, minWidth: 20, textAlign: 'center' }}>{item.quantity}</span>
-                        <button onClick={() => changeQty(idx, +1)}
+                        <button disabled={checkoutLoading} onClick={() => changeQty(idx, +1)}
                           style={{ width: 28, height: 28, borderRadius: 8, border: `1px solid ${C.border}`, background: '#fff', cursor: 'pointer', fontWeight: 700, fontSize: 16, color: C.dark, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>+</button>
                       </div>
 
                       {/* Subtotal */}
                       <div style={{ fontWeight: 800, fontSize: 14, color: C.dark, minWidth: 56, textAlign: 'right' }}>
-                        ₹{item.price * item.quantity}
+                        ₹{linePaise(item) / 100}
                       </div>
 
                       {/* Remove */}
-                      <button onClick={() => removeItem(idx)}
+                      <button disabled={checkoutLoading} onClick={() => removeItem(idx)}
                         style={{ background: 'transparent', border: 'none', cursor: 'pointer', color: C.muted, fontSize: 18, padding: 4, lineHeight: 1, flexShrink: 0 }}>✕</button>
                     </div>
                   ))}
@@ -742,7 +733,7 @@ export default function CustomerView({ user }) {
 
                     {/* Time slot */}
                     <div>
-                      <label style={labelStyle}>Time Slot *</label>
+                      <label style={labelStyle}>Time Slot (IST) *</label>
                       <select
                         value={timeSlot}
                         onChange={e => setTimeSlot(e.target.value)}
@@ -893,11 +884,11 @@ export default function CustomerView({ user }) {
             {orderPages > 1 && (
               <nav aria-label="Order history pages" style={{ display: 'flex', alignItems: 'center',
                 gap: 12, flexWrap: 'wrap', marginBottom: 20, color: C.dark }}>
-                <button type="button" disabled={ordLoading || orderPage === 1}
+                <button type="button" disabled={ordLoading || !!payingId || orderPage === 1}
                   style={historyButton(ordLoading || orderPage === 1)}
                   onClick={() => setOrderPage(orderPage - 1)}>Previous</button>
                 <span aria-live="polite">Page {orderPage} of {orderPages}</span>
-                <button type="button" disabled={ordLoading || orderPage === orderPages}
+                <button type="button" disabled={ordLoading || !!payingId || orderPage === orderPages}
                   style={historyButton(ordLoading || orderPage === orderPages)}
                   onClick={() => setOrderPage(orderPage + 1)}>Next</button>
               </nav>
@@ -979,17 +970,40 @@ export default function CustomerView({ user }) {
                         </div>
 
                         {/* Customizations highlights */}
-                        {(ord.customizations?.cakeMessage || ord.customizations?.dietaryNote) && (
+                        {(ord.customizations?.cakeMessage || ord.customizations?.greetingCardMessage || ord.customizations?.dietaryNote) && (
                           <div style={{ fontSize: 12, color: C.muted, display: 'flex', gap: 14, flexWrap: 'wrap' }}>
                             {ord.customizations.cakeMessage && <span>🎂 "{ord.customizations.cakeMessage}"</span>}
+                            {ord.customizations.greetingCardMessage && <span>💌 {ord.customizations.greetingCardMessage}</span>}
                             {ord.customizations.dietaryNote && <span>🥗 {ord.customizations.dietaryNote}</span>}
                           </div>
+                        )}
+
+                        {canPay(ord) && (
+                          <div>
+                            {paymentError?.id === ord._id && (
+                              <p role="alert" style={{ color: C.dark, margin: '0 0 10px' }}>{paymentError.message}</p>
+                            )}
+                            {!checkout.needsVerification(ord._id) && (
+                              <p style={{ color: C.dark, fontSize: 13, margin: '0 0 10px' }}>
+                                Payment pending. If you were charged, contact the store before trying again.
+                              </p>
+                            )}
+                            <button type="button" disabled={!!payingId} onClick={() => payOrder(ord)}
+                              style={{ ...historyButton(!!payingId), background: C.cta, color: '#fff' }}>
+                              {payingId === ord._id ? 'Processing…'
+                                : checkout.needsVerification(ord._id) ? 'Retry verification' : 'Retry payment'}
+                            </button>
+                          </div>
+                        )}
+                        {ord.payment?.status === 'paid' && (
+                          <span style={{ color: C.dark, fontWeight: 600, fontSize: 13 }}>Paid</span>
                         )}
 
                         {/* Cancel */}
                         {canCancel && (
                           <div>
                             <button
+                              disabled={!!payingId}
                               onClick={() => setCancelId(ord._id)}
                               style={{
                                 background: 'transparent', color: '#B71C1C',
