@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import api from '../api';
 import { formFor, makeEmptyVariant, productPayload } from '../catalogForm';
 import ConfirmAction from './ConfirmAction';
@@ -124,7 +124,7 @@ function StatusBadge({ status }) {
   );
 }
 
-function OrderCard({ order, onStatusAdvance, onCancel, updating }) {
+function OrderCard({ order, onStatusAdvance, onCancel, updating, updateError }) {
   const { _id, customer, orderStatus, pricing, payment, fulfillment, customizations, items, createdAt } = order;
 
   const nextStatus = getNextStatus(orderStatus, fulfillment?.method);
@@ -260,12 +260,18 @@ function OrderCard({ order, onStatusAdvance, onCancel, updating }) {
           </div>
         )}
 
+        {updateError && (
+          <div role="alert" style={{ color: COLORS.dark, overflowWrap: 'anywhere' }}>
+            {updateError}
+          </div>
+        )}
+
         {/* Actions */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', paddingTop: 4 }}>
           {unpaidOnline && !isCancelled && !isDelivered && <span>Awaiting online payment</span>}
           {!unpaidOnline && !isDelivered && !isCancelled && nextStatus && (
             <button
-              disabled={updating}
+              disabled={updating || !!updateError}
               onClick={() => onStatusAdvance(order, nextStatus)}
               style={{
                 background: updating ? '#CCC' : COLORS.amber,
@@ -284,7 +290,7 @@ function OrderCard({ order, onStatusAdvance, onCancel, updating }) {
           )}
           {canCancel && (
             <button
-              disabled={updating}
+              disabled={updating || !!updateError}
               onClick={() => onCancel(order)}
               style={{
                 background: 'transparent',
@@ -405,10 +411,15 @@ function DashboardTab({ orders, products, loading }) {
 
 // ─── Tab: Live Orders ─────────────────────────────────────────────────────────
 
-function LiveOrdersTab({ orders, setOrders, loading }) {
+function LiveOrdersTab({ orders, setOrders, loading, reload }) {
   const [cancelling, setCancelling] = useState(null);
   const [statusFilter, setStatusFilter] = useState('all');
-  const [statusUpdating, setStatusUpdating] = useState({});
+  const [updates, setUpdates] = useState({});
+  const active = useRef(true);
+  useEffect(() => {
+    active.current = true;
+    return () => { active.current = false; };
+  }, []);
 
   const statusCounts = STATUS_SEQUENCE.reduce((acc, s) => {
     acc[s] = orders.filter(o => o.orderStatus === s).length;
@@ -420,26 +431,18 @@ function LiveOrdersTab({ orders, setOrders, loading }) {
     ? orders
     : orders.filter(o => o.orderStatus === statusFilter);
 
-  const handleAdvance = (order, nextStatus) => {
+  const handleAdvance = async (order, nextStatus) => {
     const id = order._id;
-    setStatusUpdating(prev => ({ ...prev, [id]: true }));
-
-    // Optimistic update
-    setOrders(prev => prev.map(o => o._id === id ? { ...o, orderStatus: nextStatus } : o));
-
-    api.updateOrderStatus(id, nextStatus)
-      .then(res => {
-        if (res?.data) {
-          setOrders(prev => prev.map(o => o._id === id ? res.data : o));
-        }
-      })
-      .catch(() => {
-        // Revert on error
-        setOrders(prev => prev.map(o => o._id === id ? order : o));
-      })
-      .finally(() => {
-        setStatusUpdating(prev => ({ ...prev, [id]: false }));
-      });
+    setUpdates(prev => ({ ...prev, [id]: { pending: true } }));
+    try {
+      const { data } = await api.updateOrderStatus(id, nextStatus);
+      // A late response from another tab must not replace a newer order list.
+      if (!active.current) return;
+      setOrders(prev => prev.map(row => row._id === id ? data : row));
+      setUpdates(prev => ({ ...prev, [id]: null }));
+    } catch (error) {
+      setUpdates(prev => ({ ...prev, [id]: { error: error.message || 'Unable to confirm the update.' } }));
+    }
   };
 
   const handleCancel = async reason => {
@@ -459,7 +462,7 @@ function LiveOrdersTab({ orders, setOrders, loading }) {
 
   return (
     <div>
-    {cancelling && (
+      {cancelling && (
         <ConfirmAction title="Cancel order?" action="Confirm cancellation" allowReason
           onDismiss={() => setCancelling(null)} onConfirm={handleCancel}>
           Cancel order #{cancelling._id.slice(-8).toUpperCase()} for {cancelling.customer?.name || 'this customer'}?
@@ -471,6 +474,10 @@ function LiveOrdersTab({ orders, setOrders, loading }) {
         <h3 style={{ margin: 0, color: COLORS.dark, fontSize: 18, fontWeight: 700 }}>
           Live Orders
         </h3>
+        <button type="button" style={catalogButton} disabled={Object.values(updates).some(item => item?.pending)}
+          onClick={() => { setUpdates({}); reload(); }}>
+          Refresh orders
+        </button>
         <select
           value={statusFilter}
           onChange={e => setStatusFilter(e.target.value)}
@@ -515,8 +522,9 @@ function LiveOrdersTab({ orders, setOrders, loading }) {
               key={order._id}
               order={order}
               onStatusAdvance={handleAdvance}
-              onCancel={handleCancel}
-              updating={!!statusUpdating[order._id]}
+              onCancel={setCancelling}
+              updating={!!updates[order._id]?.pending}
+              updateError={updates[order._id]?.error}
             />
           ))
       )}
@@ -576,7 +584,7 @@ function CatalogTab({ products, setProducts, loading, reload }) {
   };
 
   const handleFileUpload = async (index, file) => {
-    if (!file) return;
+    if (!file || busy) return;
     setUploadingIdx(index);
     setFormError('');
 
@@ -689,8 +697,8 @@ function CatalogTab({ products, setProducts, loading, reload }) {
           Catalog Manager
         </h3>
         <button
-        disabled={busy}
-          onClick={() => { setShowForm(prev => !prev); setFormError(''); setFormSuccess(''); }}
+          disabled={busy}
+          onClick={() => showForm ? closeForm() : openForm()}
           style={{
             background: showForm ? COLORS.bg : COLORS.amber,
             color: showForm ? COLORS.amber : '#FFF',
@@ -721,7 +729,7 @@ function CatalogTab({ products, setProducts, loading, reload }) {
         </div>
       )}
 
-      {/* Add product form */}
+      {/* Create and edit share the same validated fields. */}
       {showForm && (
         <div style={{
           background: COLORS.card,
@@ -1115,23 +1123,23 @@ function CatalogTab({ products, setProducts, loading, reload }) {
             <div style={{ display: 'flex', gap: 10, paddingTop: 4 }}>
               <button
                 type="submit"
-                disabled={formLoading}
+                disabled={busy}
                 style={{
-                  background: formLoading ? '#CCC' : COLORS.amber,
+                  background: busy ? '#CCC' : COLORS.amber,
                   color: '#FFF',
                   border: 'none',
                   borderRadius: 8,
                   padding: '10px 24px',
                   fontWeight: 700,
                   fontSize: 15,
-                  cursor: formLoading ? 'not-allowed' : 'pointer',
+                  cursor: busy ? 'not-allowed' : 'pointer',
                 }}
               >
-                {formLoading ? 'Creating…' : 'Create Product'}
+                {formLoading ? 'Saving…' : editing ? 'Save changes' : 'Create Product'}
               </button>
               <button
                 type="button"
-                onClick={() => { setShowForm(false); setFormError(''); setProductForm(makeEmptyForm()); }}
+                onClick={closeForm}
                 style={{
                   background: 'transparent',
                   color: COLORS.muted,
@@ -1156,7 +1164,7 @@ function CatalogTab({ products, setProducts, loading, reload }) {
         background: COLORS.card,
         border: `1px solid ${COLORS.border}`,
         borderRadius: 12,
-        overflow: 'hidden',
+        overflowX: 'auto',
       }}>
         {products.length === 0 ? (
           <div style={{ padding: 60, textAlign: 'center', color: COLORS.muted, fontSize: 15 }}>
@@ -1400,31 +1408,27 @@ export default function OwnerView({ user }) {
   const [products, setProducts] = useState([]);
 
   // Loading states per resource
-  const [ordersLoading, setOrdersLoading] = useState(false);
-  const [productsLoading, setProductsLoading] = useState(false);
+  const [ordersLoading, setOrdersLoading] = useState(true);
+  const [productsLoading, setProductsLoading] = useState(true);
 
-  // Reuse order data on the customer tab and allow catalog retries.
-  const [ordersFetched, setOrdersFetched] = useState(false);
+  const [ordersError, setOrdersError] = useState('');
+  const [ordersRefresh, setOrdersRefresh] = useState(0);
+  const reloadOrders = () => setOrdersRefresh(n => n + 1);
   const [catalogError, setCatalogError] = useState('');
   const [catalogRefresh, setCatalogRefresh] = useState(0);
   const reloadCatalog = () => setCatalogRefresh(n => n + 1);
 
-  const fetchOrders = () => {
-    setOrdersLoading(true);
-    api.getAllOrders()
-      .then(res => {
-        setOrders(res?.data || []);
-        setOrdersFetched(true);
-      })
-      .catch(err => console.error('Failed to fetch orders:', err))
-      .finally(() => setOrdersLoading(false));
-  };
-
   useEffect(() => {
-    if (tab === 'dashboard' || tab === 'orders' || (tab === 'customers' && !ordersFetched)) {
-      fetchOrders();
-    }
-  }, [tab]);
+    if (tab === 'catalog') return;
+    let current = true;
+    setOrdersLoading(true);
+    setOrdersError('');
+    api.getAllOrders()
+      .then(({ data }) => { if (current) setOrders(data); })
+      .catch(err => { if (current) setOrdersError(err.message || 'Unable to load orders.'); })
+      .finally(() => { if (current) setOrdersLoading(false); });
+    return () => { current = false; };
+  }, [tab, ordersRefresh]);
 
   useEffect(() => {
     if (tab !== 'dashboard' && tab !== 'catalog') return;
@@ -1433,7 +1437,10 @@ export default function OwnerView({ user }) {
     setCatalogError('');
     api.getOwnerProducts()
       .then(res => {
-        if (!res?.success || !Array.isArray(res.data)) throw new Error('Unable to load the catalog.');
+        if (!res?.success || !Array.isArray(res.data) ||
+            !res.data.every(p => p?._id && Array.isArray(p.variants) && p.variants.every(v => v?.variantId))) {
+          throw new Error('Unable to load the catalog.');
+        }
         if (current) setProducts(res.data);
       })
       .catch(err => { if (current) setCatalogError(err.message || 'Unable to load the catalog.'); })
@@ -1533,20 +1540,26 @@ export default function OwnerView({ user }) {
         padding: '28px 32px',
         minWidth: 0,
       }}>
-      {catalogError && (tab === 'catalog' || tab === 'dashboard') && (
+        {catalogError && (tab === 'catalog' || tab === 'dashboard') && (
           <div role="alert" style={{ color: COLORS.dark, marginBottom: 16 }}>
             {catalogError} <button onClick={reloadCatalog} style={catalogButton}>Retry catalog</button>
           </div>
         )}
-        {tab === 'dashboard' && (
+        {ordersError && tab !== 'catalog' && (
+          <div role="alert" style={{ color: COLORS.dark, marginBottom: 16, overflowWrap: 'anywhere' }}>
+            {ordersError} <button onClick={reloadOrders} style={catalogButton}>Retry orders</button>
+          </div>
+        )}
+        {tab === 'dashboard' && !catalogError && !ordersError && (
           <DashboardTab
             orders={orders}
             products={products}
             loading={ordersLoading || productsLoading}
           />
         )}
-        {tab === 'orders' && (
+        {tab === 'orders' && !ordersError && (
           <LiveOrdersTab
+            reload={reloadOrders}
             orders={orders}
             setOrders={setOrders}
             loading={ordersLoading}
@@ -1560,7 +1573,7 @@ export default function OwnerView({ user }) {
             loading={productsLoading}
           />
         )}
-        {tab === 'customers' && (
+        {tab === 'customers' && !ordersError && (
           <CustomersTab
             orders={orders}
             loading={ordersLoading}
@@ -1570,4 +1583,3 @@ export default function OwnerView({ user }) {
     </div>
   );
 }
-

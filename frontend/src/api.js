@@ -8,7 +8,15 @@ const getToken = () => localStorage.getItem('m_token');
 
 async function request(url, options) {
   const authorization = options?.headers?.Authorization;
-  const response = await fetch(url, options);
+  let response;
+  try {
+    response = await fetch(url, options);
+  } catch {
+    // A disconnected client cannot tell whether a write committed.
+    throw new Error(options?.method && options.method !== 'GET'
+      ? 'No confirmation received. Check your connection and refresh before trying again.'
+      : 'Could not reach the server. Check your connection and try again.');
+  }
   // A delayed response from an earlier session must not sign out a new user.
   if (response.status === 401 && authorization && authorization === `Bearer ${getToken()}`) {
     localStorage.removeItem('m_token');
@@ -29,8 +37,8 @@ const noBodyAuthHeaders = () => ({
 });
 
 // ─── Unified Response Handler ────────────────────────────────────────────────
-const handleResponse = async (res) => {
-  if (res.status === 204) return null;
+const handleResponse = async (res, validate, invalidMessage) => {
+  if (res.status === 204 && !validate) return null;
   const type = res.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
   let data;
   if (type === 'application/json' || type?.endsWith('+json')) {
@@ -41,19 +49,37 @@ const handleResponse = async (res) => {
     }
   }
   const isObject = data !== null && typeof data === 'object' && !Array.isArray(data);
-  if (!res.ok || !isObject) {
-    const message = !res.ok && typeof data?.message === 'string' && data.message.trim();
-    const error = new Error(message || `Unexpected server response (HTTP ${res.status}).`);
+  if (!res.ok || !isObject || data.success === false ||
+      (validate && (data.success !== true || !validate(data.data)))) {
+    // Only the application's error envelope carries a public message. A proxy
+    // or an interrupted response may contain diagnostic text instead.
+    const message = !res.ok && data?.success === false && typeof data.message === 'string' && data.message.trim();
+    const error = new Error(message || invalidMessage || `Unexpected server response (HTTP ${res.status}).`);
     error.status = res.status;
     const requestId = res.headers.get('x-request-id');
     if (/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId)) {
       error.requestId = requestId;
-      if (res.status >= 500) error.message += ` Reference ${requestId}`;
+      if (res.status >= 500 || res.ok) error.message += ` Reference ${requestId}`;
     }
     throw error;
   }
   return data;
 };
+
+// Do not replace a visible row until the server confirms that specific change.
+function isOrder(order) {
+  return typeof order?._id === 'string' && order._id.length > 0 &&
+    typeof order.orderStatus === 'string' && Array.isArray(order.items) &&
+    order.items.every(item => item && typeof item === 'object' && !Array.isArray(item));
+}
+
+const orderList = res => handleResponse(res, rows => Array.isArray(rows) && rows.every(isOrder),
+  'Unable to load orders. Please refresh.');
+
+const orderChange = (id, status, payment) => res => handleResponse(res, order =>
+  isOrder(order) && order._id === id && (status == null || order.orderStatus === status) &&
+  (payment == null || order.payment?.status === payment),
+  'Unable to confirm the order change. Refresh orders before trying again.');
 
 // ─── Filtered Query-String Builder ──────────────────────────────────────────
 const qs = (params = {}) => {
@@ -135,14 +161,15 @@ export const api = {
       method: 'POST',
       headers: { ...authHeaders(), ...(checkoutKey && { 'Idempotency-Key': checkoutKey }) },
       body: JSON.stringify(payload),
-    }).then(handleResponse),
+    }).then(res => handleResponse(res, order => typeof order?._id === 'string' && !!order._id,
+      'Unable to confirm checkout. Check My Orders before submitting again.')),
 
   // GET /api/orders/my-orders?page=&limit=  (authenticated customer)
   // Returns { success, count, total, page, limit, pages, data: Order[] }
   getMyOrders: ({ page, limit } = {}) =>
     request(`${BASE_URL}/orders/my-orders${qs({ page, limit })}`, {
       headers: noBodyAuthHeaders(),
-    }).then(handleResponse),
+    }).then(orderList),
 
   // GET /api/orders/:id  (owner OR the order's customer)
   getOrderById: (id) =>
@@ -155,7 +182,7 @@ export const api = {
   getAllOrders: (params = {}) =>
     request(`${BASE_URL}/orders${qs(params)}`, {
       headers: noBodyAuthHeaders(),
-    }).then(handleResponse),
+    }).then(orderList),
 
   // PATCH /api/orders/:id  (owner only)
   // Body: { orderStatus?, paymentStatus? }
@@ -168,7 +195,7 @@ export const api = {
           Object.entries({ orderStatus, paymentStatus }).filter(([, v]) => v != null)
         )
       ),
-    }).then(handleResponse),
+    }).then(orderChange(id, orderStatus, paymentStatus)),
 
   // PUT /api/orders/:id/cancellation  (owner or customer, only before in_kitchen)
   // Body: { reason? }
@@ -177,7 +204,7 @@ export const api = {
       method: 'PUT',
       headers: authHeaders(),
       body: JSON.stringify({ reason }),
-    }).then(handleResponse),
+    }).then(orderChange(id, 'cancelled')),
 
   // ── Payments ──────────────────────────────────────────────────────────────
   // POST /api/payments/create-order  (authenticated)

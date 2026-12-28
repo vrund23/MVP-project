@@ -218,6 +218,7 @@ export default function CustomerView({ user }) {
   const [products, setProducts]     = useState([]);
   const [prodLoading, setProdLoading] = useState(false);
   const [prodError, setProdError]   = useState('');
+  const [prodRetry, setProdRetry] = useState(0);
 
   // Cart
   const [cart, setCart] = useState([]);
@@ -261,15 +262,18 @@ export default function CustomerView({ user }) {
     api.getProducts({ category: activeTab })
       .then(res => {
         if (!current) return;
-        if (res.success && Array.isArray(res.data)) setProducts(res.data);
-        else setProdError(res.message || 'Failed to load products.');
+        if (!res?.success || !Array.isArray(res.data) ||
+            !res.data.every(p => p?._id && Array.isArray(p.variants) && p.variants.every(v => v?.variantId))) {
+          throw new Error('Unable to load products.');
+        }
+        setProducts(res.data);
       })
-      .catch(() => {
-        if (current) setProdError('Could not reach the server. Please try again.');
+      .catch(err => {
+        if (current) setProdError(err.message || 'Unable to load products.');
       })
       .finally(() => { if (current) setProdLoading(false); });
     return () => { current = false; };
-  }, [activeTab]);
+  }, [activeTab, prodRetry]);
 
   // ── Fetch orders ────────────────────────────────────────────────────────────
   useEffect(() => {
@@ -423,7 +427,8 @@ export default function CustomerView({ user }) {
       return paid;
     } catch (error) {
       const message = checkout.needsVerification(order._id)
-        ? 'Payment verification is pending. Retry verification here. If your account was debited, do not pay again.'
+        ? 'Payment verification is pending. Retry verification here. If your account was debited, do not pay again.' +
+          (error.requestId ? ' Reference ' + error.requestId : '')
         : error.message || 'Unable to start payment. Your order is saved.';
       setPaymentError({ id: order._id, message });
       return null;
@@ -588,8 +593,11 @@ export default function CustomerView({ user }) {
             )}
 
             {!prodLoading && prodError && (
-              <div style={{ background: '#FFEBEE', color: '#B71C1C', borderRadius: 10, padding: '14px 18px', marginBottom: 20 }}>
-                {prodError}
+              <div role="alert" style={{ color: C.dark, marginBottom: 20, overflowWrap: 'anywhere' }}>
+                {prodError}{' '}
+                <button type="button" style={historyButton(false)} onClick={() => setProdRetry(n => n + 1)}>
+                  Retry catalog
+                </button>
               </div>
             )}
 
@@ -879,7 +887,13 @@ export default function CustomerView({ user }) {
         {/* ══ MY ORDERS TAB ══ */}
         {activeTab === 'orders' && (
           <div>
-            <h2 style={{ color: C.dark, fontWeight: 800, fontSize: 22, marginBottom: 20 }}>📋 My Orders</h2>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap', marginBottom: 20 }}>
+              <h2 style={{ color: C.dark, fontWeight: 800, fontSize: 22, margin: 0 }}>📋 My Orders</h2>
+              {!ordLoading && !ordError && (
+                <button type="button" disabled={!!payingId} style={historyButton(!!payingId)}
+                  onClick={() => setOrderRetry(n => n + 1)}>Refresh orders</button>
+              )}
+            </div>
 
             {orderPages > 1 && (
               <nav aria-label="Order history pages" style={{ display: 'flex', alignItems: 'center',
