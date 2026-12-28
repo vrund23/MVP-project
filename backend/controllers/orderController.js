@@ -9,10 +9,10 @@ function badRequest(res, message) {
 }
 
 exports.createOrder = async (req, res) => {
-  const order = await orderService.createOrder(req.user, req.body);
-  res.location(`/api/orders/${order._id}`).status(201).json({
+  const { order, replayed } = await orderService.createOrder(req.user, req.body, req.get("Idempotency-Key"));
+  res.location(`/api/orders/${order._id}`).status(replayed ? 200 : 201).json({
     success: true,
-    message: "Order placed successfully.",
+    message: replayed ? "This checkout already has an order." : "Order placed successfully.",
     data: order,
   });
 };

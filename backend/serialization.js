@@ -1,7 +1,8 @@
 'use strict';
 
 // Apply the same JSON rules to plain objects, lean reads and Mongoose documents.
-const privateKeys = new Set(['__v', 'password', 'passwordHash', 'ownerPasscode', 'razorpay_signature']);
+const privateKeys = new Set(['__v', 'password', 'passwordHash', 'ownerPasscode', 'razorpay_signature',
+  'checkoutKey', 'checkoutFingerprint']);
 const reservedKeys = new Set(['__proto__', 'constructor', 'prototype']);
 
 function unsafeKey(key) {

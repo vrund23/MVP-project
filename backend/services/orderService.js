@@ -1,5 +1,6 @@
 'use strict';
 
+const { createHash } = require("node:crypto");
 const { isObject, textFields, parseDeliveryDate } = require("../serialization");
 const { HOUR, slotHours, bakeryMidnight, validPhone } = require("../validation");
 const { toPaise } = require("../money");
@@ -9,6 +10,7 @@ const User = require("../models/User");
 const ServiceError = require("./ServiceError");
 const notifications = require("./notificationService");
 
+const noteFields = ["cakeMessage", "greetingCardMessage", "dietaryNote"];
 const addressFields = ["recipientName", "recipientPhone", "street", "city", "pincode"];
 const orderStatuses = Order.schema.path("orderStatus").enumValues;
 const paymentMethods = Order.schema.path("payment.method").enumValues;
@@ -41,7 +43,7 @@ function readCheckout(input) {
       !paymentMethods.includes(paymentMethod)) {
     throw new ServiceError(400, "Choose a valid fulfillment method, time slot and payment method.");
   }
-  if (!textFields(customizations, ["cakeMessage", "greetingCardMessage", "dietaryNote"]) ||
+  if (!textFields(customizations, noteFields) ||
       !textFields(shippingAddress, addressFields)) {
     throw new ServiceError(400, "Notes and address fields must be text.");
   }
@@ -62,7 +64,11 @@ function readCheckout(input) {
     throw new ServiceError(400, "Provide a valid delivery date or an ISO timestamp with a time zone.");
   }
   return {
-    items, customizations, paymentMethod,
+    items: items.map(item => ({
+      productId: item.productId.toLowerCase(), variantId: item.variantId.trim(), quantity: item.quantity,
+    })),
+    customizations: Object.fromEntries(noteFields.map(key => [key, customizations[key]?.trim() || ""])),
+    paymentMethod,
     fulfillment: { method, timeSlot, shippingAddress: address, deliveryDate: requestedDate },
   };
 }
@@ -77,7 +83,7 @@ async function priceCart(items, fulfillment, paymentMethod) {
 
   // Use one catalog snapshot per product, even when several variants are ordered.
   for (const item of items) {
-    const id = item.productId.toLowerCase();
+    const id = item.productId;
     if (!products.has(id)) products.set(id, await Product.findById(id));
     const liveProduct = products.get(id);
     if (!liveProduct?.isAvailable) {
@@ -90,7 +96,7 @@ async function priceCart(items, fulfillment, paymentMethod) {
 
     // Locate specific variant
     const variant = liveProduct.variants.find(
-      (v) => v.variantId === item.variantId.trim(),
+      (v) => v.variantId === item.variantId,
     );
 
     if (!variant) {
@@ -117,11 +123,14 @@ async function priceCart(items, fulfillment, paymentMethod) {
     });
   }
 
-  if (slotStart < Date.now() + maxLeadTimeHours * HOUR) {
-    throw new ServiceError(400, maxLeadTimeHours
-      ? `Choose a later slot. Preparation requires ${maxLeadTimeHours} hour(s) before the slot starts.`
-      : "That slot has already started. Please choose a later one.");
-  }
+  const checkLeadTime = () => {
+    if (slotStart < Date.now() + maxLeadTimeHours * HOUR) {
+      throw new ServiceError(400, maxLeadTimeHours
+        ? `Choose a later slot. Preparation requires ${maxLeadTimeHours} hour(s) before the slot starts.`
+        : "That slot has already started. Please choose a later one.");
+    }
+  };
+  checkLeadTime();
 
   const deliveryFee = method === "pickup" ? 0 : 50;
   const totalPaise = itemsPaise + deliveryFee * 100;
@@ -130,16 +139,57 @@ async function priceCart(items, fulfillment, paymentMethod) {
     throw new ServiceError(400, "Order total is invalid for the selected payment method.");
   }
   return {
-    products,
+    products, checkLeadTime,
     snapshots: validatedSnapshots,
     pricing: { itemsTotal: itemsPaise / 100, deliveryFee, totalAmount: totalPaise / 100 },
   };
 }
 
-async function createOrder(customer, input) {
-  const { items, customizations, fulfillment, paymentMethod } = readCheckout(input);
-  const { products, snapshots, pricing } = await priceCart(items, fulfillment, paymentMethod);
+async function createOrder(customer, input, checkoutKey) {
+  if (checkoutKey !== undefined && (typeof checkoutKey !== "string" ||
+      !/^[A-Za-z0-9._:-]{16,128}$/.test(checkoutKey))) {
+    throw new ServiceError(400, "Invalid Idempotency-Key.");
+  }
+  const checkout = readCheckout(input);
+  if (!checkoutKey) return placeOrder(customer, checkout);
+
+  // Only normalized customer choices identify the request. A price, stock or
+  // availability change after commit must not prevent retrieving that order.
+  const lines = checkout.items.map(item => JSON.stringify(item)).sort();
+  const checkoutFingerprint = createHash("sha256")
+    .update(JSON.stringify({ ...checkout, items: lines })).digest("hex");
+
+  async function replay() {
+    const saved = await Order.findOne({ customer: customer.id, checkoutKey })
+      .select("+checkoutFingerprint").lean();
+    if (!saved) return null;
+    if (saved.checkoutFingerprint !== checkoutFingerprint) {
+      throw new ServiceError(409, "This checkout key belongs to a different order. Check My Orders.");
+    }
+    delete saved.checkoutFingerprint;
+    return { order: saved, replayed: true };
+  }
+
+  const existing = await replay();
+  if (existing) return existing;
+  try {
+    return await placeOrder(customer, checkout, { checkoutKey, checkoutFingerprint });
+  } catch (error) {
+    // A concurrent winner may have taken the last unit before this request
+    // reaches the unique index. Read outside the aborted transaction.
+    if (error.code === 11000 || error instanceof ServiceError) {
+      const winner = await replay();
+      if (winner) return winner;
+    }
+    throw error;
+  }
+}
+
+async function placeOrder(customer, checkout, identity) {
+  const { items, customizations, fulfillment, paymentMethod } = checkout;
+  const { products, snapshots, pricing, checkLeadTime } = await priceCart(items, fulfillment, paymentMethod);
   const order = new Order({
+    ...identity,
     customer: customer.id,
     items: snapshots,
     customizations,
@@ -174,11 +224,13 @@ async function createOrder(customer, input) {
         throw new ServiceError(409, "Catalog or stock changed. Review your cart and retry.");
       }
     }
+    // Recheck after waiting for stock writes, including transaction retries.
+    checkLeadTime();
     await order.save({ session });
   });
 
   if (paymentMethod === "cod") notifications.dispatchOrderConfirmationAlerts(customer.email, order);
-  return order;
+  return { order, replayed: false };
 }
 
 // Fetch the owner's response fields before writing. A second order read after

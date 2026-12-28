@@ -23,7 +23,7 @@ app.use((req, res, next) => {
   res.set("Cache-Control", "no-store");
   next();
 });
-app.use(compression());// Gzip/Brotli response compression
+app.use(compression()); // Gzip/Brotli response compression
 
 const allowedOrigins = new Set();
 if (process.env.NODE_ENV !== "production") {
@@ -51,7 +51,7 @@ app.use(
     // The matching route supplies its own Allow and CORS methods.
     methods: [],
     preflightContinue: true,
-    allowedHeaders: ["Content-Type", "Authorization"],
+    allowedHeaders: ["Content-Type", "Authorization", "Idempotency-Key"],
     exposedHeaders: ["Location", "Link", "Allow", "Accept-Patch", "Retry-After", "X-Request-ID"],
   }),
 );

@@ -54,6 +54,10 @@ const orderSchema = new mongoose.Schema(
       ]
     },
 
+    // Server-only identity of one checkout attempt. Never accept these from the body.
+    checkoutKey: { type: String, immutable: true, select: false },
+    checkoutFingerprint: { type: String, immutable: true, select: false },
+
     // Bakery Domain Customizations
     customizations: {
       cakeMessage: {
@@ -150,6 +154,11 @@ const orderSchema = new mongoose.Schema(
     timestamps: true
   }
 );
+
+// Existing orders and clients without a key are outside this constraint.
+orderSchema.index({ customer: 1, checkoutKey: 1 }, {
+  unique: true, partialFilterExpression: { checkoutKey: { $type: 'string' } },
+});
 
 // The ID breaks ties when several orders share a timestamp.
 orderSchema.index({ customer: 1, createdAt: -1, _id: -1 });
