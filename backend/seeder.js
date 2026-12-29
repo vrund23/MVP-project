@@ -1,6 +1,7 @@
 'use strict';
 
 const mongoose = require('mongoose');
+const logger = require('./logger');
 const { connectDatabase } = require('./config/database');
 
 const bundled = require('./data/catalog.json');
@@ -35,7 +36,7 @@ async function main() {
   try {
     await connectDatabase();
     const count = await seedCatalog();
-    console.log(count ? `Seeded ${count} products.` : 'Skipped seeding because products already exist.');
+    logger.info(count ? 'Seeded catalog' : 'Skipped seeding because products already exist', { count });
   } finally {
     await mongoose.disconnect();
   }
@@ -43,7 +44,7 @@ async function main() {
 
 if (require.main === module) {
   main().catch(error => {
-    console.error('Catalog seeding failed.', error.name, error.code);
+    logger.error('Catalog seeding failed', { code: logger.diagnosticCode(error) });
     process.exitCode = 1;
   });
 }

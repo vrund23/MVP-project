@@ -10,9 +10,11 @@ function loadEnvironment(env = process.env, file = path.join(__dirname, '..', '.
   if (error && error.code !== 'ENOENT') fail('ENV_FILE_UNREADABLE');
 }
 
+class ConfigurationError extends Error {}
+
 function fail(code) {
   // Never include a value or a parser exception in a configuration error.
-  throw Object.assign(new Error(code), { code });
+  throw Object.assign(new ConfigurationError(code), { code });
 }
 
 function portNumber(value, name, min) {
@@ -89,6 +91,8 @@ function mailConfig(env = process.env) {
 
 function serverConfig(env = process.env) {
   const http = httpConfig(env);
+  const logLevel = env.LOG_LEVEL ?? 'info';
+  if (!['info', 'warn', 'error'].includes(logLevel)) fail('INVALID_LOG_LEVEL');
   jwtSecret(env);
   if (env.OWNER_REGISTER_SECRET && !ownerSecret(env)) fail('INVALID_OWNER_REGISTER_SECRET');
   const uri = databaseUri(env.MONGODB_URI ?? '');
@@ -103,27 +107,26 @@ function serverConfig(env = process.env) {
   if (!razorpayConfig(env)) disabled.push('online payments');
   if (!cloudinaryConfig(env)) disabled.push('catalog uploads');
   if (!mailConfig(env)) disabled.push('transactional email');
-  return { ...http, uri, disabled };
+  return { ...http, uri, disabled, logLevel };
 }
 
 function checkEnvironment() {
   loadEnvironment();
-  const config = serverConfig();
-  if (config.disabled.length) console.warn('Disabled services due to missing or invalid credentials', config.disabled.join(', '));
-  return config;
+  return serverConfig();
 }
 
 if (require.main === module) {
   try {
-    checkEnvironment();
+    const { disabled } = checkEnvironment();
+    if (disabled.length) console.warn('Disabled services due to missing or invalid credentials', disabled.join(', '));
     console.log('Configuration check passed. No services contacted.');
   } catch (error) {
-    console.error('Configuration check failed.', error.code);
+    console.error('Configuration check failed.', error instanceof ConfigurationError ? error.code : 'UNEXPECTED_ERROR');
     process.exitCode = 1;
   }
 }
 
 module.exports = {
-  loadEnvironment, checkEnvironment, serverConfig, httpConfig, databaseUri, jwtSecret, ownerSecret,
+  ConfigurationError, loadEnvironment, checkEnvironment, serverConfig, httpConfig, databaseUri, jwtSecret, ownerSecret,
   razorpayConfig, cloudinaryConfig, mailConfig,
 };

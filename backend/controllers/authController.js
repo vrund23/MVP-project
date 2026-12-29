@@ -3,6 +3,13 @@ const User = require('../models/User');
 const { validEmail, validPhone } = require('../validation');
 const { textFields } = require('../serialization');
 
+function signIn(req, user) {
+  const token = issueToken(user);
+  // Use the saved account for the log context, never a role supplied in the request.
+  if (req.context) req.context.actor = { id: String(user._id), role: user.role };
+  return token;
+}
+
 // @desc    Register new user
 // @route   POST /api/auth/register
 // @access  Public
@@ -59,7 +66,7 @@ exports.register = async (req, res) => {
   });
 
   // 2. Sign Token
-  const token = issueToken(user);
+  const token = signIn(req, user);
 
   // 3. Send Success Response
   res.location('/api/auth/me').status(201).json({
@@ -89,7 +96,7 @@ exports.login = async (req, res) => {
   }
 
   // Find user and explicitly select password
-  const user = await User.findOne({ email: email.toLowerCase() }).select('+password');
+  const user = await User.findOne({ email: email.trim().toLowerCase() }).select('+password');
 
   if (!user) {
     return res.status(401).json({
@@ -107,7 +114,7 @@ exports.login = async (req, res) => {
   }
 
   // Sign Token
-  const token = issueToken(user);
+  const token = signIn(req, user);
 
   res.status(200).json({
     success: true,

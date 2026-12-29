@@ -4,6 +4,8 @@ const { AsyncLocalStorage } = require('node:async_hooks');
 const { randomUUID } = require('node:crypto');
 const { performance } = require('node:perf_hooks');
 
+const logger = require('../logger');
+
 const storage = new AsyncLocalStorage();
 
 function getRequestContext() {
@@ -17,7 +19,7 @@ function requestLogFields(context = getRequestContext()) {
   return {
     requestId: context.requestId,
     method: context.method,
-    role: context.actor?.role ?? 'anonymous',
+    role: ['owner', 'customer'].includes(context.actor?.role) ? context.actor.role : 'anonymous',
     durationMs: Math.round(performance.now() - context.startedAt),
   };
 }
@@ -37,13 +39,18 @@ function requestContext(req, res, next) {
   // A response closes once, either after finishing or on disconnect. Socket
   // callbacks can run outside the original async scope, so use this request's context.
   res.once('close', () => {
-    if (res.writableFinished && res.statusCode < 500) return;
     const template = req.route?.path;
-    console.error(res.writableFinished ? 'API request failed' : 'API request interrupted', {
+    const fields = {
       ...requestLogFields(context),
+      // Unmatched URLs and path parameters can contain private data.
       route: typeof template === 'string' ? context.basePath + template : context.basePath || null,
       status: res.headersSent ? res.statusCode : null,
-    });
+      code: res.locals.failureCode,
+    };
+    if (!res.writableFinished) logger.error('API request interrupted', fields);
+    else if (res.statusCode >= 500) logger.error('API request failed', fields);
+    else if (res.statusCode >= 400) logger.warn('API request rejected', fields);
+    else logger.info('API request completed', fields);
   });
 
   // Store only small metadata. In particular, deferred work must not retain

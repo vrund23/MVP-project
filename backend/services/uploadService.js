@@ -4,6 +4,7 @@ const { randomUUID } = require('node:crypto');
 const { pipeline } = require('node:stream/promises');
 const streamifier = require('streamifier');
 const { uploader } = require('../config/cloudinary');
+const logger = require('../logger');
 const { requestLogFields } = require('../middleware/requestContext');
 const ServiceError = require('./ServiceError');
 
@@ -50,7 +51,7 @@ async function uploadImage(buffer, trackCreated) {
 async function cleanup(ids) {
   const results = await Promise.allSettled(ids.map(async id => (await uploader.destroy(id))?.result));
   if (results.some(item => item.status === 'rejected' || !['ok', 'not found'].includes(item.value))) {
-    console.error('Catalog upload cleanup failed', requestLogFields());
+    logger.error('Catalog upload cleanup failed', requestLogFields());
   }
 }
 

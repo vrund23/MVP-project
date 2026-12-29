@@ -1,5 +1,6 @@
 // services/emailService.js
 const nodemailer = require('nodemailer');
+const logger = require('../logger');
 const { requestLogFields } = require('../middleware/requestContext');
 
 const mail = require('../config/environment').mailConfig();
@@ -152,10 +153,10 @@ exports.sendCustomerOrderReceipt = async (customerEmail, order) => {
     };
 
     await transporter.sendMail(mailOptions);
-    console.log('Customer receipt sent', requestLogFields());
+    logger.info('Customer receipt sent', requestLogFields());
     return true;
   } catch {
-    console.error('Customer receipt failed', requestLogFields());
+    logger.error('Customer receipt failed', requestLogFields());
     return false;
   }
 };
@@ -172,10 +173,10 @@ exports.sendKitchenOrderAlert = async (order) => {
     };
 
     await transporter.sendMail(mailOptions);
-    console.log('Kitchen ticket sent', requestLogFields());
+    logger.info('Kitchen ticket sent', requestLogFields());
     return true;
   } catch {
-    console.error('Kitchen alert failed', requestLogFields());
+    logger.error('Kitchen alert failed', requestLogFields());
     return false;
   }
 };
@@ -210,8 +211,9 @@ exports.sendStatusUpdateEmail = async (customerEmail, order) => {
     };
 
     await transporter.sendMail(mailOptions);
+    logger.info('Status email sent', requestLogFields());
   } catch {
-    console.error('Status email dispatch failed', requestLogFields());
+    logger.error('Status email dispatch failed', requestLogFields());
   }
 };
 
@@ -234,7 +236,8 @@ exports.sendCancellationEmail = async (customerEmail, order) => {
     };
 
     await transporter.sendMail(mailOptions);
+    logger.info('Cancellation email sent', requestLogFields());
   } catch {
-    console.error('Cancellation email dispatch failed', requestLogFields());
+    logger.error('Cancellation email dispatch failed', requestLogFields());
   }
 };

@@ -2,6 +2,7 @@
 
 const User = require('../models/User');
 const { validEmail } = require('../validation');
+const logger = require('../logger');
 const { requestLogFields } = require('../middleware/requestContext');
 const email = require('./emailService');
 
@@ -12,14 +13,14 @@ function defer(task) {
     try {
       await task();
     } catch {
-      console.error('Order notification failed', requestLogFields());
+      logger.error('Order notification failed', requestLogFields());
     }
   });
 }
 
 function sendToBuyer(recipient, order, send) {
   if (!validEmail(recipient)) {
-    console.error('Customer email unavailable', requestLogFields());
+    logger.error('Customer email unavailable', requestLogFields());
     return;
   }
   return send(recipient, order);

@@ -93,8 +93,13 @@ function handleError(err, req, res, next) {
   // Catalog serialization can fail after stripping per-request response headers.
   if (req.context) res.set('X-Request-ID', req.context.requestId);
 
-  if (err instanceof ServiceError) return fail(res, err.status, err.message);
+  if (err instanceof ServiceError) {
+    if (err.status === 502) res.locals.failureCode = 'UPSTREAM_FAILURE';
+    if (err.status === 503) res.locals.failureCode = 'SERVICE_UNAVAILABLE';
+    return fail(res, err.status, err.message);
+  }
   if (err.code === 'ORIGIN_DENIED') {
+    res.locals.failureCode = 'ORIGIN_DENIED';
     return fail(res, 403, 'Origin not allowed.');
   }
   if (err.type === 'entity.too.large') {
@@ -118,6 +123,7 @@ function handleError(err, req, res, next) {
   }
 
   const status = databaseUnavailable(err) ? 503 : 500;
+  res.locals.failureCode = status === 503 ? 'DATABASE_UNAVAILABLE' : 'INTERNAL_ERROR';
   // A write can have committed even if the response or transaction acknowledgement failed.
   if (req.method === 'POST' && req.context?.basePath === '/api/orders') {
     return fail(res, status, 'Unable to confirm checkout. Check your orders before resubmitting.');
