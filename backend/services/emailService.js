@@ -4,7 +4,9 @@ const logger = require('../logger');
 const { requestLogFields } = require('../middleware/requestContext');
 
 const mail = require('../config/environment').mailConfig();
-const transporter = mail?.transport && nodemailer.createTransport(mail.transport);
+const transporter = mail?.gmail
+  ? require('./gmailTransport')(mail.gmail)
+  : mail?.transport && nodemailer.createTransport(mail.transport);
 
 async function sendMail({ from, to, subject, html }) {
   if (transporter) return transporter.sendMail({ from, to, subject, html });

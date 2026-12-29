@@ -73,8 +73,19 @@ function cloudinaryConfig(env = process.env) {
 
 function mailConfig(env = process.env) {
   const provider = env.EMAIL_PROVIDER || 'smtp';
-  if (!['smtp', 'resend'].includes(provider)) fail('INVALID_EMAIL_PROVIDER');
+  if (!['smtp', 'resend', 'gmail'].includes(provider)) fail('INVALID_EMAIL_PROVIDER');
   const { EMAIL_USER: user, EMAIL_PASS: pass } = env;
+  if (provider === 'gmail') {
+    const gmail = {
+      client_id: env.GMAIL_CLIENT_ID, client_secret: env.GMAIL_CLIENT_SECRET,
+      refresh_token: env.GMAIL_REFRESH_TOKEN,
+    };
+    if (Object.values(gmail).some(value => !value || /[^!-~]/.test(value))) return null;
+    if (!validEmail(user)) fail('INVALID_EMAIL_USER');
+    const kitchen = env.KITCHEN_NOTIFICATION_EMAIL || user;
+    if (!validEmail(kitchen)) fail('INVALID_KITCHEN_NOTIFICATION_EMAIL');
+    return { gmail, from: user, kitchen };
+  }
   if (provider === 'resend') {
     const key = env.RESEND_API_KEY;
     if (!key?.trim()) return null;

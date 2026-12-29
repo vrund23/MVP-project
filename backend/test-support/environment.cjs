@@ -7,7 +7,7 @@ const settings = new Set([
   'KITCHEN_NOTIFICATION_EMAIL', 'RESEND_API_KEY', 'LOG_LEVEL', 'PORT',
 ]);
 for (const key of Object.keys(process.env)) {
-  if (settings.has(key.toUpperCase()) || /^(EMAIL|RAZORPAY|CLOUDINARY)_/i.test(key)) {
+  if (settings.has(key.toUpperCase()) || /^(EMAIL|GMAIL|RAZORPAY|CLOUDINARY)_/i.test(key)) {
     delete process.env[key];
   }
 }
