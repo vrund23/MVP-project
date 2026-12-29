@@ -1,0 +1,14 @@
+'use strict';
+
+// Preload only in the Node test runner, before any client is constructed.
+// Tests supply their own keys and mocks. AUTH_TEST_PORT is the only database input.
+const settings = new Set([
+  'MONGODB_URI', 'JWT_SECRET', 'OWNER_REGISTER_SECRET', 'FRONTEND_URL',
+  'KITCHEN_NOTIFICATION_EMAIL', 'LOG_LEVEL', 'PORT',
+]);
+for (const key of Object.keys(process.env)) {
+  if (settings.has(key.toUpperCase()) || /^(EMAIL|RAZORPAY|CLOUDINARY)_/i.test(key)) {
+    delete process.env[key];
+  }
+}
+process.env.NODE_ENV = 'test';
