@@ -1,25 +1,15 @@
 // Run with AUTH_TEST_PORT set to a disposable local MongoDB replica set port.
 // Only a randomly named database on loopback is used. Never read MONGODB_URI.
 const assert = require('node:assert/strict');
+const { testDatabase } = require('../test-support/database');
 const { test } = require('node:test');
 const { once } = require('node:events');
 const { setImmediate: nextTurn } = require('node:timers/promises');
 const { randomBytes, createHmac } = require('node:crypto');
-const mongoose = require('mongoose');
 const secret = () => randomBytes(32).toString('hex');
 
 test('authorization and atomic order changes with local MongoDB', async t => {
-  const port = Number(process.env.AUTH_TEST_PORT);
-  assert.ok(Number.isInteger(port) && port > 0 && port < 65536, 'Set AUTH_TEST_PORT');
-  const dbName = 'auth_test_' + randomBytes(12).toString('hex');
-  await mongoose.connect('mongodb://127.0.0.1:' + port + '/' + dbName, {
-    directConnection: true, serverSelectionTimeoutMS: 3000,
-  });
-  t.after(async () => {
-    try {
-      if (mongoose.connection.name === dbName) await mongoose.connection.dropDatabase();
-    } finally { await mongoose.disconnect(); }
-  });
+  await testDatabase(t);
   Object.assign(process.env, {
     JWT_SECRET: secret(), OWNER_REGISTER_SECRET: secret(),
     RAZORPAY_KEY_ID: 'fixture', RAZORPAY_KEY_SECRET: secret(),
@@ -163,7 +153,7 @@ test('authorization and atomic order changes with local MongoDB', async t => {
   await status(cod, { orderStatus: 'out_for_delivery' });
   await status(cod, { orderStatus: 'delivered', paymentStatus: 'paid' });
 
- const incomplete = await place('cod');
+  const incomplete = await place('cod');
   const broken = await Order.findById(incomplete);
   broken.items.push({ ...broken.items[0].toObject(), variantId: 'missing' });
   await broken.save();

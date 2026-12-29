@@ -1,23 +1,13 @@
 // Only the loopback replica set, a random database, and simulated providers are used.
 const assert = require('node:assert/strict');
+const { testDatabase } = require('../test-support/database');
 const { test } = require('node:test');
 const { once } = require('node:events');
-const { randomUUID, randomBytes } = require('node:crypto');
+const { randomUUID } = require('node:crypto');
 const { setImmediate: nextTurn } = require('node:timers/promises');
-const mongoose = require('mongoose');
 
 test('checkout retries belong to one buyer and one purchase, including concurrent requests', async t => {
-  const port = Number(process.env.AUTH_TEST_PORT);
-  assert.ok(Number.isInteger(port) && port > 0 && port < 65536, 'Set AUTH_TEST_PORT');
-  const dbName = 'checkout_test_' + randomBytes(12).toString('hex');
-  await mongoose.connect('mongodb://127.0.0.1:' + port + '/' + dbName, {
-    directConnection: true, serverSelectionTimeoutMS: 3000,
-  });
-  t.after(async () => {
-    try {
-      if (mongoose.connection.name === dbName) await mongoose.connection.dropDatabase();
-    } finally { await mongoose.disconnect(); }
-  });
+  await testDatabase(t);
   Object.assign(process.env, {
     JWT_SECRET: randomUUID(), RAZORPAY_KEY_ID: 'fixture', RAZORPAY_KEY_SECRET: randomUUID(),
   });

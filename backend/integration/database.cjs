@@ -1,29 +1,19 @@
 // Only use an isolated database on the disposable loopback replica set.
 const assert = require('node:assert/strict');
+const { testDatabase } = require('../test-support/database');
 const { test } = require('node:test');
-const { randomBytes } = require('node:crypto');
 const mongoose = require('mongoose');
 const { connectDatabase, databaseReady } = require('../config/database');
 
 test('primary reads, index upgrades and order history on a local replica set', async t => {
-  const port = Number(process.env.AUTH_TEST_PORT);
-  assert.ok(Number.isInteger(port) && port > 0 && port < 65536, 'Set AUTH_TEST_PORT');
-  const dbName = 'database_test_' + randomBytes(12).toString('hex');
-  const uri = 'mongodb://127.0.0.1:' + port + '/' + dbName;
-  t.after(async () => {
-    try {
-      if (mongoose.connection.name === dbName) await mongoose.connection.dropDatabase();
-    } finally { await mongoose.disconnect(); }
-  });
-
-await assert.rejects(connectDatabase(' '), { code: 'MISSING_MONGODB_URI' });
+  await assert.rejects(connectDatabase(' '), { code: 'MISSING_MONGODB_URI' });
   assert.equal(await databaseReady(), false);
-  await connectDatabase(uri + '?directConnection=true&readPreference=secondaryPreferred');
+  await testDatabase(t, { secondaryPreferred: true });
   assert.equal(await databaseReady(), true);
   const db = mongoose.connection.db;
   assert.equal(db.readPreference.mode, 'primary');
 
-// Simulate an upgrade. Model initialization should keep the old indexes intact.
+  // Simulate an upgrade. Model initialization should keep the old indexes intact.
   const legacyBuyer = await db.collection('orders').createIndex({ customer: 1, createdAt: -1 });
   const legacyCategory = await db.collection('products').createIndex({ category: 1, isAvailable: 1 });
   const User = require('../models/User');

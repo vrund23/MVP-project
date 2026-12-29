@@ -1,24 +1,14 @@
 // Only use a randomly named database on a disposable local replica set.
 const assert = require('node:assert/strict');
+const { testDatabase } = require('../test-support/database');
 const { test } = require('node:test');
-const { randomBytes } = require('node:crypto');
 const mongoose = require('mongoose');
 const { seedCatalog } = require('../seeder');
-const Product = require('../models/Product');
 const catalog = require('../data/catalog.json');
 
 test('catalog seeding is atomic and preserves existing products, including hidden items', async t => {
-  const port = Number(process.env.AUTH_TEST_PORT);
-  assert.ok(Number.isInteger(port) && port > 0 && port < 65536, 'Set AUTH_TEST_PORT');
-  const dbName = 'seed_test_' + randomBytes(12).toString('hex');
-  await mongoose.connect('mongodb://127.0.0.1:' + port + '/' + dbName, {
-    directConnection: true, serverSelectionTimeoutMS: 3000,
-  });
-  t.after(async () => {
-    try {
-      if (mongoose.connection.name === dbName) await mongoose.connection.dropDatabase();
-    } finally { await mongoose.disconnect(); }
-  });
+  await testDatabase(t);
+  const Product = require('../models/Product');
 
   // Fail the second write in MongoDB, after validation and the first insert.
   const duplicate = { ...catalog[0], _id: new mongoose.Types.ObjectId() };

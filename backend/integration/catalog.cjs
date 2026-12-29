@@ -1,5 +1,6 @@
 // Use only a disposable MongoDB replica set on loopback, never MONGODB_URI.
 const assert = require('node:assert/strict');
+const { testDatabase } = require('../test-support/database');
 const { test } = require('node:test');
 const { once } = require('node:events');
 const { randomBytes } = require('node:crypto');
@@ -7,17 +8,7 @@ const mongoose = require('mongoose');
 const secret = () => randomBytes(32).toString('hex');
 
 test('catalog CRUD protects hidden products, reserved variants and stock', async t => {
-  const port = Number(process.env.AUTH_TEST_PORT);
-  assert.ok(Number.isInteger(port) && port > 0 && port < 65536, 'Set AUTH_TEST_PORT');
-  const dbName = 'catalog_test_' + randomBytes(12).toString('hex');
-  await mongoose.connect('mongodb://127.0.0.1:' + port + '/' + dbName, {
-    directConnection: true, serverSelectionTimeoutMS: 3000,
-  });
-  t.after(async () => {
-    try {
-      if (mongoose.connection.name === dbName) await mongoose.connection.dropDatabase();
-    } finally { await mongoose.disconnect(); }
-  });
+  await testDatabase(t);
   Object.assign(process.env, {
     JWT_SECRET: secret(), OWNER_REGISTER_SECRET: secret(),
     RAZORPAY_KEY_ID: 'fixture', RAZORPAY_KEY_SECRET: secret(),
@@ -84,7 +75,7 @@ test('catalog CRUD protects hidden products, reserved variants and stock', async
   await update({ title: 'Invalid', expectedUpdatedAt: 'not-a-date' }, 400);
   await update({ title: 'Stale', expectedUpdatedAt: created.updatedAt }, 409);
   assert.equal((await request('GET', path)).data.title, edit.title);
-  
+
   // Clearing an optional attribute must not erase other product fields.
   const withLevels = await update({ cakeLevels: 2 });
   const cleared = await update({ cakeLevels: null, expectedUpdatedAt: withLevels.updatedAt });
