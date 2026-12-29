@@ -1,7 +1,7 @@
 // frontend/src/api.js
-// ─── Central API Client — wired to the real backend (Blocks 1-5) ────────────
-
-const BASE_URL = (import.meta.env?.VITE_API_URL || 'http://localhost:5000/api').replace(/\/+$/, '');
+// Deployed storefronts use their own /api route unless a separate API is configured.
+const defaultApi = import.meta.env?.PROD ? '/api' : 'http://localhost:5000/api';
+const BASE_URL = (import.meta.env?.VITE_API_URL?.trim() || defaultApi).replace(/\/+$/, '');
 
 // ─── Token Helpers ──────────────────────────────────────────────────────────
 const getToken = () => localStorage.getItem('m_token');
