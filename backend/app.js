@@ -25,15 +25,7 @@ app.use((req, res, next) => {
 });
 app.use(compression()); // Gzip/Brotli response compression
 
-const allowedOrigins = new Set();
-if (process.env.NODE_ENV !== "production") {
-  allowedOrigins.add("http://localhost:3000");
-  allowedOrigins.add("http://localhost:5173");
-}
-const frontend = URL.parse(process.env.FRONTEND_URL || "");
-if (frontend && ["http:", "https:"].includes(frontend.protocol) && !frontend.username && !frontend.password) {
-  allowedOrigins.add(frontend.origin);
-}
+const { allowedOrigins } = require("./config/environment").httpConfig();
 
 app.use(
   cors({

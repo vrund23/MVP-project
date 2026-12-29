@@ -1,10 +1,9 @@
-// config/cloudinary.js
-const cloudinary = require('cloudinary').v2;
+const credentials = require('./environment').cloudinaryConfig();
 
-cloudinary.config({
-  cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
-  api_key: process.env.CLOUDINARY_API_KEY,
-  api_secret: process.env.CLOUDINARY_API_SECRET
-});
-
-module.exports = cloudinary;
+if (credentials) {
+  const cloudinary = require('cloudinary').v2;
+  cloudinary.config(credentials);
+  module.exports = cloudinary;
+} else {
+  module.exports = { uploader: null };
+}

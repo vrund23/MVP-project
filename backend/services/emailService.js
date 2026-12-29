@@ -2,15 +2,8 @@
 const nodemailer = require('nodemailer');
 const { requestLogFields } = require('../middleware/requestContext');
 
-const transporter = nodemailer.createTransport({
-  host: process.env.EMAIL_HOST || 'smtp.gmail.com',
-  port: parseInt(process.env.EMAIL_PORT, 10) || 587,
-  secure: false,
-  auth: {
-    user: process.env.EMAIL_USER,
-    pass: process.env.EMAIL_PASS
-  }
-});
+const mail = require('../config/environment').mailConfig();
+const transporter = mail && nodemailer.createTransport(mail.transport);
 
 // Escape at the HTML boundary so the stored notes and catalog values stay intact.
 const entities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
@@ -28,7 +21,7 @@ function fulfillmentDate(order) {
 }
 
 // Helper: Customer Receipt Template
-const generateReceiptHtml = (order) => {
+const generateReceiptHtml = (order, status) => {
   const items = Array.isArray(order.items) ? order.items : [];
   
   const itemsRows = items
@@ -36,11 +29,11 @@ const generateReceiptHtml = (order) => {
       (item) => `
       <tr style="border-bottom: 1px solid #f0e6df;">
         <td style="padding: 10px 0;">
-          <strong>${item.title || 'Item'}</strong><br/>
-          <small style="color: #666;">Variant: ${item.variantLabel || 'Standard'} (${item.weight || 'Std'})</small>
+          <strong>${htmlText(item.title || 'Item')}</strong><br/>
+          <small style="color: #666;">Variant: ${htmlText(item.variantLabel || 'Standard')} (${htmlText(item.weight || 'Std')})</small>
         </td>
         <td style="padding: 10px; text-align: center;">${item.quantity || 1}</td>
-        <td style="padding: 10px 0; text-align: right;">₹${(item.price || 0) * (item.quantity || 1)}</td>
+        <td style="padding: 10px 0; text-align: right;">₹${Math.round((item.price || 0) * 100) * (item.quantity || 1) / 100}</td>
       </tr>
     `
     )
@@ -56,12 +49,12 @@ const generateReceiptHtml = (order) => {
     <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; border: 1px solid #e0d4cc; border-radius: 8px; overflow: hidden;">
       <div style="background-color: #3b2314; color: #ffffff; padding: 20px; text-align: center;">
         <h2 style="margin: 0;">M Chocolates & Cakes</h2>
-        <p style="margin: 5px 0 0; font-size: 14px;">Order Confirmed & In Preparation</p>
+        <p style="margin: 5px 0 0; font-size: 14px;">Order ${status}</p>
       </div>
 
       <div style="padding: 24px; background-color: #fffaf5;">
         <p>Dear Customer,</p>
-        <p>Thank you for choosing artisanal craftsmanship! Your order <strong>#${orderNumber}</strong> has been confirmed.</p>
+        <p>Thank you for choosing artisanal craftsmanship! Your order <strong>#${orderNumber}</strong> has been ${status}.</p>
 
         <h3 style="color: #3b2314; border-bottom: 2px solid #3b2314; padding-bottom: 5px;">Order Summary</h3>
         <table style="width: 100%; border-collapse: collapse;">
@@ -103,7 +96,7 @@ const generateKitchenTicketHtml = (order) => {
     .map(
       (item) => `
       <li style="margin-bottom: 8px;">
-        <strong>${item.title}</strong> — ${item.variantLabel} (${item.weight || 'Std'}) 
+        <strong>${htmlText(item.title)}</strong> — ${htmlText(item.variantLabel)} (${htmlText(item.weight || 'Std')})
         <span style="color: #d9534f; font-weight: bold;">[x${item.quantity}]</span>
       </li>
     `
@@ -120,9 +113,9 @@ const generateKitchenTicketHtml = (order) => {
       <div style="padding: 20px; background-color: #ffffff;">
         <div style="background-color: #fff3cd; border-left: 4px solid #ffeeba; padding: 12px; margin-bottom: 18px;">
           <h4 style="margin: 0 0 6px; color: #856404;">⚠️ DOMAIN CUSTOMIZATIONS</h4>
-          <p style="margin: 3px 0;"><strong>Cake Inscription:</strong> "${order.customizations?.cakeMessage || 'None'}"</p>
-          <p style="margin: 3px 0;"><strong>Card Message:</strong> "${order.customizations?.greetingCardMessage || 'None'}"</p>
-          <p style="margin: 3px 0; color: #b71c1c;"><strong>Dietary Requirements:</strong> ${order.customizations?.dietaryNote || 'None (Standard)'}</p>
+          <p style="margin: 3px 0;"><strong>Cake Inscription:</strong> "${htmlText(order.customizations?.cakeMessage || 'None')}"</p>
+          <p style="margin: 3px 0;"><strong>Card Message:</strong> "${htmlText(order.customizations?.greetingCardMessage || 'None')}"</p>
+          <p style="margin: 3px 0; color: #b71c1c;"><strong>Dietary Requirements:</strong> ${htmlText(order.customizations?.dietaryNote || 'None (Standard)')}</p>
         </div>
 
         <h4 style="margin: 0 0 8px; color: #333;">Items to Bake / Prepare:</h4>
@@ -132,11 +125,11 @@ const generateKitchenTicketHtml = (order) => {
 
         <div style="background-color: #f8f9fa; border: 1px solid #e9ecef; padding: 12px; border-radius: 4px; margin-top: 15px;">
           <p style="margin: 3px 0;"><strong>Delivery Slot:</strong> ${order.fulfillment.timeSlot.replace(/_/g, ' ')}</p>
-          <p style="margin: 3px 0;"><strong>Fulfillment Date:</strong> ${new Date(order.fulfillment.deliveryDate).toLocaleDateString()}</p>
+          <p style="margin: 3px 0;"><strong>Fulfillment Date:</strong> ${fulfillmentDate(order)}</p>
           ${
             order.fulfillment.method === 'delivery'
-              ? `<p style="margin: 3px 0;"><strong>Recipient:</strong> ${order.fulfillment.shippingAddress?.recipientName} (${order.fulfillment.shippingAddress?.recipientPhone})</p>
-                 <p style="margin: 3px 0;"><strong>Address:</strong> ${order.fulfillment.shippingAddress?.street}, ${order.fulfillment.shippingAddress?.city}</p>`
+              ? `<p style="margin: 3px 0;"><strong>Recipient:</strong> ${htmlText(order.fulfillment.shippingAddress?.recipientName)} (${htmlText(order.fulfillment.shippingAddress?.recipientPhone)})</p>
+                 <p style="margin: 3px 0;"><strong>Address:</strong> ${htmlText(order.fulfillment.shippingAddress?.street)}, ${htmlText(order.fulfillment.shippingAddress?.city)}</p>`
               : '<p style="margin: 3px 0;"><strong>Pickup:</strong> Customer picking up in store.</p>'
           }
           <p style="margin: 3px 0;"><strong>Payment Status:</strong> ${order.payment.status.toUpperCase()} (${order.payment.method})</p>
@@ -148,12 +141,13 @@ const generateKitchenTicketHtml = (order) => {
 
 // Send Customer Email
 exports.sendCustomerOrderReceipt = async (customerEmail, order) => {
+  if (!transporter) return false;
   try {
     const status = order.orderStatus === 'confirmed' ? 'confirmed' : 'placed';
     const mailOptions = {
-      from: process.env.EMAIL_FROM,
+      from: mail.from,
       to: customerEmail,
-      subject: `Order Confirmed: #${order._id.toString().slice(-8).toUpperCase()} - M Chocolates & Cakes`,
+      subject: `Order ${status} #${order._id.toString().slice(-8).toUpperCase()} - M Chocolates & Cakes`,
       html: generateReceiptHtml(order, status)
     };
 
@@ -168,12 +162,11 @@ exports.sendCustomerOrderReceipt = async (customerEmail, order) => {
 
 // Send Kitchen Owner Alert Email
 exports.sendKitchenOrderAlert = async (order) => {
+  if (!transporter) return false;
   try {
-    const kitchenRecipient = process.env.KITCHEN_NOTIFICATION_EMAIL || process.env.EMAIL_USER;
-
     const mailOptions = {
-      from: process.env.EMAIL_FROM,
-      to: kitchenRecipient,
+      from: mail.from,
+      to: mail.kitchen,
       subject: `[KITCHEN TICKET] Order #${order._id.toString().slice(-8).toUpperCase()} - ${order.fulfillment.timeSlot.replace(/_/g, ' ')}`,
       html: generateKitchenTicketHtml(order)
     };
@@ -189,6 +182,7 @@ exports.sendKitchenOrderAlert = async (order) => {
 
 // Send Status Update Email to Customer
 exports.sendStatusUpdateEmail = async (customerEmail, order) => {
+  if (!transporter) return false;
   try {
     const statusMessages = {
       confirmed: 'Your order has been confirmed.',
@@ -201,14 +195,14 @@ exports.sendStatusUpdateEmail = async (customerEmail, order) => {
     const currentMsg = statusMessages[order.orderStatus] || `Your order status is now: ${order.orderStatus}`;
 
     const mailOptions = {
-      from: process.env.EMAIL_FROM,
+      from: mail.from,
       to: customerEmail,
       subject: `Order Update: #${order._id.toString().slice(-8).toUpperCase()} is now ${order.orderStatus.replace(/_/g, ' ').toUpperCase()}`,
       html: `
         <div style="font-family: Arial, sans-serif; max-width: 500px; margin: 0 auto; padding: 20px; border: 1px solid #e0d4cc; border-radius: 6px;">
           <h3 style="color: #3b2314;">M Chocolates & Cakes</h3>
           <p>Hi,</p>
-          <p><strong>${currentMsg}</strong></p>
+          <p><strong>${htmlText(currentMsg)}</strong></p>
           <p>Order ID: <strong>#${order._id.toString().slice(-8).toUpperCase()}</strong></p>
           <p>Delivery Slot: <strong>${order.fulfillment.timeSlot.replace(/_/g, ' ')}</strong></p>
         </div>
@@ -223,16 +217,17 @@ exports.sendStatusUpdateEmail = async (customerEmail, order) => {
 
 // Send Cancellation Confirmation Email
 exports.sendCancellationEmail = async (customerEmail, order) => {
+  if (!transporter) return false;
   try {
     const mailOptions = {
-      from: process.env.EMAIL_FROM,
+      from: mail.from,
       to: customerEmail,
       subject: `Order Cancelled: #${order._id.toString().slice(-8).toUpperCase()}`,
       html: `
         <div style="font-family: Arial, sans-serif; max-width: 500px; margin: 0 auto; padding: 20px; border: 1px solid #f5c6cb; border-radius: 6px;">
           <h3 style="color: #721c24;">Order Cancelled</h3>
           <p>Your order <strong>#${order._id.toString().slice(-8).toUpperCase()}</strong> has been cancelled.</p>
-          <p>Reason: <em>${order.cancellationReason || 'Requested by customer/bakery'}</em></p>
+          <p>Reason: <em>${htmlText(order.cancellationReason || 'Requested by customer/bakery')}</em></p>
           <p>If you were charged online, our team will initiate your refund within 3–5 business days.</p>
         </div>
       `

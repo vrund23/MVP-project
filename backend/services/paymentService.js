@@ -77,7 +77,7 @@ exports.createRazorpayOrder = async (actor, orderId) => {
   }
   return {
     razorpayOrderId: gatewayId, amount, currency: 'INR',
-    keyId: process.env.RAZORPAY_KEY_ID, internalOrderId: order._id,
+    keyId: razorpay.key_id, internalOrderId: order._id,
   };
 };
 
@@ -93,7 +93,7 @@ exports.verifyPayment = async (actor, values) => {
   // Use the server's original Razorpay order ID, never a replacement from the browser.
   const gatewayId = order.payment.razorpayOrderId;
   if (gatewayId !== razorpay_order_id) throw new ServiceError(400, 'Payment verification failed.');
-  const expected = crypto.createHmac('sha256', process.env.RAZORPAY_KEY_SECRET)
+  const expected = crypto.createHmac('sha256', razorpay.key_secret)
     .update(gatewayId + '|' + paymentId).digest();
   if (!crypto.timingSafeEqual(expected, Buffer.from(razorpay_signature, 'hex'))) {
     throw new ServiceError(400, 'Payment verification failed.');

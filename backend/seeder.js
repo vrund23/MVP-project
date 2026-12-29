@@ -31,7 +31,7 @@ async function seedCatalog(catalog = bundled) {
 }
 
 async function main() {
-  require('dotenv').config({ path: require('node:path').join(__dirname, '.env') });
+  require('./config/environment').loadEnvironment();
   try {
     await connectDatabase();
     const count = await seedCatalog();

@@ -1,18 +1,10 @@
 const jwt = require('jsonwebtoken');
 const { timingSafeEqual } = require('node:crypto');
-
-function jwtSecret() {
-  const secret = process.env.JWT_SECRET;
-  if (!secret || Buffer.byteLength(secret.trim()) < 32) {
-    throw new Error('Set JWT_SECRET to a random secret of at least 32 bytes before starting the API.');
-  }
-  return secret;
-}
+const { jwtSecret, ownerSecret } = require('./environment');
 
 function ownerRegistrationAllowed(input) {
-  const secret = process.env.OWNER_REGISTER_SECRET;
-  if (!secret || Buffer.byteLength(secret.trim()) < 32 || secret === process.env.JWT_SECRET ||
-      typeof input !== 'string' || Buffer.byteLength(input) !== Buffer.byteLength(secret)) return false;
+  const secret = ownerSecret();
+  if (!secret || typeof input !== 'string' || Buffer.byteLength(input) !== Buffer.byteLength(secret)) return false;
   return timingSafeEqual(Buffer.from(input), Buffer.from(secret));
 }
 

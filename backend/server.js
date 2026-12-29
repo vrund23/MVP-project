@@ -1,13 +1,11 @@
-const path = require("node:path");
+const { checkEnvironment } = require("./config/environment");
 const { once } = require("node:events");
 const mongoose = require("mongoose");
 const { connectDatabase } = require("./config/database");
 
-require("dotenv").config({ path: path.resolve(__dirname, ".env") });
-require("./config/auth").jwtSecret();
-
 async function start() {
-  await connectDatabase();
+  const { port, uri } = checkEnvironment();
+  await connectDatabase(uri);
   // Register models only after checking the deployment. Never drop existing
   // indexes and never accept requests before all model indexes are ready.
   const User = require("./models/User");
@@ -15,7 +13,7 @@ async function start() {
   const Order = require("./models/Order");
   await Promise.all([User.init(), Product.init(), Order.init()]);
 
-  const server = require("./app").listen(process.env.PORT || 5000);
+  const server = require("./app").listen(port);
   await once(server, "listening");
   console.log("Server running on port", server.address().port);
 

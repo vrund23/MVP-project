@@ -1,6 +1,7 @@
 'use strict';
 
 const mongoose = require('mongoose');
+const { databaseUri } = require('./environment');
 
 // A standalone server also answers ping and can report itself as writable.
 // Checkout, cancellation and catalog edits require sessions on a replica set or mongos.
@@ -12,11 +13,8 @@ async function databaseReady() {
     (Boolean(hello.setName) || hello.msg === 'isdbgrid');
 }
 
-async function connectDatabase(uri = process.env.MONGODB_URI) {
-  if (!uri?.trim()) {
-    throw Object.assign(new Error('Set MONGODB_URI.'), { code: 'MISSING_MONGODB_URI' });
-  }
-  await mongoose.connect(uri, {
+async function connectDatabase(uri) {
+  await mongoose.connect(databaseUri(uri), {
     // Transactions require primary reads. Secondary preferences can also cause
     // Mongoose to silently skip collection and unique index initialization.
     readPreference: 'primary',

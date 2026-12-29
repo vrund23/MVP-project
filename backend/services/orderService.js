@@ -9,6 +9,7 @@ const Product = require("../models/Product");
 const User = require("../models/User");
 const ServiceError = require("./ServiceError");
 const notifications = require("./notificationService");
+const razorpay = require("../config/razorpay");
 
 const noteFields = ["cakeMessage", "greetingCardMessage", "dietaryNote"];
 const addressFields = ["recipientName", "recipientPhone", "street", "city", "pincode"];
@@ -187,6 +188,10 @@ async function createOrder(customer, input, checkoutKey) {
 
 async function placeOrder(customer, checkout, identity) {
   const { items, customizations, fulfillment, paymentMethod } = checkout;
+  // A committed checkout can still be replayed while the gateway is disabled.
+  if (paymentMethod !== "cod" && !razorpay) {
+    throw new ServiceError(503, "Online payment is unavailable. Choose cash on delivery.");
+  }
   const { products, snapshots, pricing, checkLeadTime } = await priceCart(items, fulfillment, paymentMethod);
   const order = new Order({
     ...identity,

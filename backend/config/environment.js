@@ -1,0 +1,129 @@
+'use strict';
+
+const path = require('node:path');
+const dotenv = require('dotenv');
+const { validEmail } = require('../validation');
+
+// Only entry points load a file. Hosting environment variables always take precedence.
+function loadEnvironment(env = process.env, file = path.join(__dirname, '..', '.env')) {
+  const { error } = dotenv.config({ path: file, processEnv: env, override: false, quiet: true });
+  if (error && error.code !== 'ENOENT') fail('ENV_FILE_UNREADABLE');
+}
+
+function fail(code) {
+  // Never include a value or a parser exception in a configuration error.
+  throw Object.assign(new Error(code), { code });
+}
+
+function portNumber(value, name, min) {
+  if (!/^\d+$/.test(value) || Number(value) < min || Number(value) > 65535) fail('INVALID_' + name);
+  return Number(value);
+}
+
+function httpConfig(env = process.env) {
+  const mode = env.NODE_ENV ?? 'development';
+  if (!['development', 'test', 'production'].includes(mode)) fail('INVALID_NODE_ENV');
+  const production = mode === 'production';
+  const allowedOrigins = new Set(production ? [] : ['http://localhost:3000', 'http://localhost:5173']);
+  const origin = env.FRONTEND_URL;
+  if (!origin && production) fail('MISSING_FRONTEND_URL');
+  if (origin) {
+    const url = URL.parse(origin);
+    if (!url || !/^https?:\/\/[^/\\@?#*\s\x00-\x1f]+\/?$/i.test(origin) ||
+        (production && url.protocol !== 'https:')) fail('INVALID_FRONTEND_URL');
+    allowedOrigins.add(url.origin);
+  }
+  // Port zero lets the OS allocate an available TCP port for local tests.
+  return { port: portNumber(env.PORT ?? '5000', 'PORT', 0), allowedOrigins };
+}
+
+function databaseUri(uri = process.env.MONGODB_URI) {
+  if (!uri?.trim()) fail('MISSING_MONGODB_URI');
+  if (!/^mongodb(?:\+srv)?:\/\/[^/\s?#][^\s]*$/.test(uri)) fail('INVALID_MONGODB_URI');
+  return uri;
+}
+
+function jwtSecret(env = process.env) {
+  const secret = env.JWT_SECRET;
+  if (!secret || Buffer.byteLength(secret.trim()) < 32) fail('INVALID_JWT_SECRET');
+  return secret;
+}
+
+function ownerSecret(env = process.env) {
+  const secret = env.OWNER_REGISTER_SECRET;
+  if (!secret || Buffer.byteLength(secret.trim()) < 32 || secret === env.JWT_SECRET) return null;
+  return secret;
+}
+
+// Optional integrations must have the whole credential set before creating a client.
+function razorpayConfig(env = process.env) {
+  const { RAZORPAY_KEY_ID: key_id, RAZORPAY_KEY_SECRET: key_secret } = env;
+  if (!key_id || !key_secret || /\s/.test(key_id) || /\s/.test(key_secret)) return null;
+  return { key_id, key_secret };
+}
+
+function cloudinaryConfig(env = process.env) {
+  const { CLOUDINARY_CLOUD_NAME: cloud_name, CLOUDINARY_API_KEY: api_key, CLOUDINARY_API_SECRET: api_secret } = env;
+  if (!cloud_name || !/^[a-z\d_-]+$/i.test(cloud_name) ||
+      !api_key || !api_secret || /\s/.test(api_key) || /\s/.test(api_secret)) return null;
+  return { cloud_name, api_key, api_secret };
+}
+
+function mailConfig(env = process.env) {
+  const { EMAIL_USER: user, EMAIL_PASS: pass } = env;
+  const port = portNumber(env.EMAIL_PORT || '587', 'EMAIL_PORT', 1);
+  if (!user?.trim() || !pass?.trim()) return null;
+  const host = env.EMAIL_HOST || 'smtp.gmail.com';
+  if (!/^[a-z\d-]+(?:\.[a-z\d-]+)*$/i.test(host)) fail('INVALID_EMAIL_HOST');
+  if (!validEmail(user)) fail('INVALID_EMAIL_USER');
+  const from = env.EMAIL_FROM || user;
+  const kitchen = env.KITCHEN_NOTIFICATION_EMAIL || user;
+  const namedSender = /^[^<>@,;:\x00-\x1f\x7f]+<([^<>]+)>$/.exec(from);
+  if (!validEmail(namedSender?.[1] ?? from)) fail('INVALID_EMAIL_FROM');
+  if (!validEmail(kitchen)) fail('INVALID_KITCHEN_NOTIFICATION_EMAIL');
+  return {
+    from, kitchen,
+    transport: { host, port, secure: port === 465, requireTLS: port !== 465, auth: { user, pass } },
+  };
+}
+
+function serverConfig(env = process.env) {
+  const http = httpConfig(env);
+  jwtSecret(env);
+  if (env.OWNER_REGISTER_SECRET && !ownerSecret(env)) fail('INVALID_OWNER_REGISTER_SECRET');
+  const uri = databaseUri(env.MONGODB_URI ?? '');
+  // Parse hosts, ports and driver options locally. No DNS or connection until connect().
+  const { MongoClient } = require('mongoose').mongo;
+  try {
+    new MongoClient(uri);
+  } catch {
+    fail('INVALID_MONGODB_URI');
+  }
+  const disabled = [];
+  if (!razorpayConfig(env)) disabled.push('online payments');
+  if (!cloudinaryConfig(env)) disabled.push('catalog uploads');
+  if (!mailConfig(env)) disabled.push('transactional email');
+  return { ...http, uri, disabled };
+}
+
+function checkEnvironment() {
+  loadEnvironment();
+  const config = serverConfig();
+  if (config.disabled.length) console.warn('Disabled services due to missing or invalid credentials', config.disabled.join(', '));
+  return config;
+}
+
+if (require.main === module) {
+  try {
+    checkEnvironment();
+    console.log('Configuration check passed. No services contacted.');
+  } catch (error) {
+    console.error('Configuration check failed.', error.code);
+    process.exitCode = 1;
+  }
+}
+
+module.exports = {
+  loadEnvironment, checkEnvironment, serverConfig, httpConfig, databaseUri, jwtSecret, ownerSecret,
+  razorpayConfig, cloudinaryConfig, mailConfig,
+};

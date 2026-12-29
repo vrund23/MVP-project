@@ -55,6 +55,7 @@ async function cleanup(ids) {
 }
 
 exports.uploadImages = async buffers => {
+  if (!uploader) throw new ServiceError(503, 'Catalog image uploads are unavailable.');
   const created = [];
   let failed = false;
   function trackCreated(id) {
@@ -82,6 +83,7 @@ exports.deleteImage = async publicId => {
     throw new ServiceError(400, 'A valid catalog image ID is required.');
   }
 
+  if (!uploader) throw new ServiceError(503, 'Catalog image deletion is unavailable.');
   let result;
   try {
     result = await uploader.destroy(publicId);
