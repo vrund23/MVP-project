@@ -4,7 +4,26 @@ const logger = require('../logger');
 const { requestLogFields } = require('../middleware/requestContext');
 
 const mail = require('../config/environment').mailConfig();
-const transporter = mail && nodemailer.createTransport(mail.transport);
+const transporter = mail?.transport && nodemailer.createTransport(mail.transport);
+
+async function sendMail({ from, to, subject, html }) {
+  if (transporter) return transporter.sendMail({ from, to, subject, html });
+
+  // Do not forward credentials across redirects or retry an uncertain delivery.
+  const response = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + mail.resendKey, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ from, to: [to], subject, html }),
+    signal: AbortSignal.timeout(10000),
+    redirect: 'error',
+  });
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw new Error('Email rejected');
+  }
+  const result = await response.json();
+  if (typeof result?.id !== 'string' || !result.id.trim()) throw new Error('Missing email acknowledgement');
+}
 
 // Escape at the HTML boundary so the stored notes and catalog values stay intact.
 const entities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
@@ -142,7 +161,7 @@ const generateKitchenTicketHtml = (order) => {
 
 // Send Customer Email
 exports.sendCustomerOrderReceipt = async (customerEmail, order) => {
-  if (!transporter) return false;
+  if (!mail) return false;
   try {
     const status = order.orderStatus === 'confirmed' ? 'confirmed' : 'placed';
     const mailOptions = {
@@ -152,7 +171,7 @@ exports.sendCustomerOrderReceipt = async (customerEmail, order) => {
       html: generateReceiptHtml(order, status)
     };
 
-    await transporter.sendMail(mailOptions);
+    await sendMail(mailOptions);
     logger.info('Customer receipt sent', requestLogFields());
     return true;
   } catch {
@@ -163,7 +182,7 @@ exports.sendCustomerOrderReceipt = async (customerEmail, order) => {
 
 // Send Kitchen Owner Alert Email
 exports.sendKitchenOrderAlert = async (order) => {
-  if (!transporter) return false;
+  if (!mail) return false;
   try {
     const mailOptions = {
       from: mail.from,
@@ -172,7 +191,7 @@ exports.sendKitchenOrderAlert = async (order) => {
       html: generateKitchenTicketHtml(order)
     };
 
-    await transporter.sendMail(mailOptions);
+    await sendMail(mailOptions);
     logger.info('Kitchen ticket sent', requestLogFields());
     return true;
   } catch {
@@ -183,7 +202,7 @@ exports.sendKitchenOrderAlert = async (order) => {
 
 // Send Status Update Email to Customer
 exports.sendStatusUpdateEmail = async (customerEmail, order) => {
-  if (!transporter) return false;
+  if (!mail) return false;
   try {
     const statusMessages = {
       confirmed: 'Your order has been confirmed.',
@@ -210,7 +229,7 @@ exports.sendStatusUpdateEmail = async (customerEmail, order) => {
       `
     };
 
-    await transporter.sendMail(mailOptions);
+    await sendMail(mailOptions);
     logger.info('Status email sent', requestLogFields());
   } catch {
     logger.error('Status email dispatch failed', requestLogFields());
@@ -219,7 +238,7 @@ exports.sendStatusUpdateEmail = async (customerEmail, order) => {
 
 // Send Cancellation Confirmation Email
 exports.sendCancellationEmail = async (customerEmail, order) => {
-  if (!transporter) return false;
+  if (!mail) return false;
   try {
     const mailOptions = {
       from: mail.from,
@@ -235,7 +254,7 @@ exports.sendCancellationEmail = async (customerEmail, order) => {
       `
     };
 
-    await transporter.sendMail(mailOptions);
+    await sendMail(mailOptions);
     logger.info('Cancellation email sent', requestLogFields());
   } catch {
     logger.error('Cancellation email dispatch failed', requestLogFields());

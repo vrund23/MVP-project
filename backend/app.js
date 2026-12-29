@@ -67,9 +67,13 @@ mount("/api/orders", orderRoutes);
 mount("/api/payments", paymentRoutes);
 mount("/api/upload", uploadRoutes);
 
-app.get("/api/health", (req, res) => {
+function health(_req, res) {
   res.status(200).json({ status: "healthy", timestamp: new Date() });
-});
+}
+// A platform root probe must not spend the storefront's shared API quota.
+app.get("/", health);
+app.all("/", methodNotAllowed("GET"));
+app.get("/api/health", health);
 app.all("/api/health", methodNotAllowed("GET"));
 
 // Health is process liveness. Readiness additionally requires a writable database.

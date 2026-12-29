@@ -7,7 +7,7 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "dev": "nodemon server.js",
+    "dev": "node --watch server.js",
     "data:seed": "node seeder.js",
     "test": "node --require ./test-support/environment.cjs --test-timeout=60000 --test \"test/*.test.js\"",
     "test:integration": "node --require ./test-support/environment.cjs --test-timeout=60000 --test \"integration/*.cjs\"",
@@ -23,13 +23,10 @@
     "express-rate-limit": "^8.7.1",
     "helmet": "^8.3.0",
     "jsonwebtoken": "^9.0.3",
-    "mongoose": "^9.9.4",
-    "multer": "^2.4.0",
-    "nodemailer": "^10.0.15",
+    "mongoose": "^9.12.2",
+    "multer": "^2.5.0",
+    "nodemailer": "^10.1.4",
     "razorpay": "^2.9.8",
     "streamifier": "^0.1.1"
-  },
-  "devDependencies": {
-    "nodemon": "^1.14.10"
   }
 }

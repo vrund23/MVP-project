@@ -72,21 +72,33 @@ function cloudinaryConfig(env = process.env) {
 }
 
 function mailConfig(env = process.env) {
+  const provider = env.EMAIL_PROVIDER || 'smtp';
+  if (!['smtp', 'resend'].includes(provider)) fail('INVALID_EMAIL_PROVIDER');
   const { EMAIL_USER: user, EMAIL_PASS: pass } = env;
+  if (provider === 'resend') {
+    const key = env.RESEND_API_KEY;
+    if (!key?.trim()) return null;
+    if (/[^!-~]/.test(key)) fail('INVALID_RESEND_API_KEY');
+    return { ...mailAddresses(env), resendKey: key };
+  }
   const port = portNumber(env.EMAIL_PORT || '587', 'EMAIL_PORT', 1);
   if (!user?.trim() || !pass?.trim()) return null;
   const host = env.EMAIL_HOST || 'smtp.gmail.com';
   if (!/^[a-z\d-]+(?:\.[a-z\d-]+)*$/i.test(host)) fail('INVALID_EMAIL_HOST');
   if (!validEmail(user)) fail('INVALID_EMAIL_USER');
+  return {
+    ...mailAddresses(env, user),
+    transport: { host, port, secure: port === 465, requireTLS: port !== 465, auth: { user, pass } },
+  };
+}
+
+function mailAddresses(env, user) {
   const from = env.EMAIL_FROM || user;
   const kitchen = env.KITCHEN_NOTIFICATION_EMAIL || user;
   const namedSender = /^[^<>@,;:\x00-\x1f\x7f]+<([^<>]+)>$/.exec(from);
   if (!validEmail(namedSender?.[1] ?? from)) fail('INVALID_EMAIL_FROM');
   if (!validEmail(kitchen)) fail('INVALID_KITCHEN_NOTIFICATION_EMAIL');
-  return {
-    from, kitchen,
-    transport: { host, port, secure: port === 465, requireTLS: port !== 465, auth: { user, pass } },
-  };
+  return { from, kitchen };
 }
 
 function serverConfig(env = process.env) {
