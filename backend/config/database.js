@@ -8,7 +8,9 @@ const { databaseUri } = require('./environment');
 async function databaseReady() {
   const connection = mongoose.connection;
   if (connection.readyState !== 1) return false;
-  const hello = await connection.db.command({ hello: 1 }, { timeoutMS: 2000 });
+  // The MongoDB 7.9 driver ignores timeoutMS. Cancel a stalled probe before
+  // Render's five-second HTTP deadline, including time spent waiting for a socket.
+  const hello = await connection.db.command({ hello: 1 }, { signal: AbortSignal.timeout(2000) });
   return hello.isWritablePrimary === true && hello.logicalSessionTimeoutMinutes != null &&
     (Boolean(hello.setName) || hello.msg === 'isdbgrid');
 }

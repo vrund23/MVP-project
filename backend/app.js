@@ -1,6 +1,6 @@
 const express = require("express");
 const { requestContext } = require("./middleware/requestContext");
-const { databaseReady } = require("./config/database");
+const database = require("./config/database");
 const { writeJson } = require("./serialization");
 const { validateQuery, methodNotAllowed, notFound, handleError } = require("./middleware/http");
 const cors = require("cors");
@@ -48,9 +48,30 @@ app.use(
   }),
 );
 
-// Count API calls before processing filters or bodies. OPTIONS is free.
-// The routes apply their own access checks and quotas before JSON or multipart parsing.
+function health(_req, res) {
+  res.status(200).json({ status: "healthy", timestamp: new Date() });
+}
+
+// Keep GET and HEAD probes available even when the storefront quota is exhausted.
+app.get("/", health);
+app.all("/", methodNotAllowed("GET"));
+app.get("/api/health", validateQuery, health);
+
+let pendingReadiness;
+app.get("/api/ready", validateQuery, async (_req, res) => {
+  // Share overlapping MongoDB checks and discard the result as soon as it settles.
+  pendingReadiness ??= database.databaseReady()
+    .catch(() => false)
+    .finally(() => { pendingReadiness = undefined; });
+  const ready = await pendingReadiness;
+  if (!ready) return res.status(503).json({ success: false, status: "unavailable" });
+  res.status(200).json({ success: true, status: "ready" });
+});
+
+// Count other API calls before processing filters or bodies. OPTIONS is free.
 app.use("/api", apiLimiter, validateQuery);
+app.all("/api/health", methodNotAllowed("GET"));
+app.all("/api/ready", methodNotAllowed("GET"));
 
 // Keep the configured mount path for diagnostics. Express restores req.baseUrl
 // when forwarding errors, and the raw URL can contain private values.
@@ -66,23 +87,6 @@ mount("/api/auth", authRoutes);
 mount("/api/orders", orderRoutes);
 mount("/api/payments", paymentRoutes);
 mount("/api/upload", uploadRoutes);
-
-function health(_req, res) {
-  res.status(200).json({ status: "healthy", timestamp: new Date() });
-}
-// A platform root probe must not spend the storefront's shared API quota.
-app.get("/", health);
-app.all("/", methodNotAllowed("GET"));
-app.get("/api/health", health);
-app.all("/api/health", methodNotAllowed("GET"));
-
-// Health is process liveness. Readiness additionally requires a writable database.
-app.get("/api/ready", async (_req, res) => {
-  const ready = await databaseReady().catch(() => false);
-  if (!ready) return res.status(503).json({ success: false, status: "unavailable" });
-  res.status(200).json({ success: true, status: "ready" });
-});
-app.all("/api/ready", methodNotAllowed("GET"));
 
 app.use(notFound);
 app.use(handleError);

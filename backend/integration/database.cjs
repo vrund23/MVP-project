@@ -1,5 +1,6 @@
 // Only use an isolated database on the disposable loopback replica set.
 const assert = require('node:assert/strict');
+const { setTimeout: delay } = require('node:timers/promises');
 const { testDatabase } = require('../test-support/database');
 const { test } = require('node:test');
 const mongoose = require('mongoose');
@@ -51,4 +52,15 @@ test('primary reads, index upgrades and order history on a local replica set', a
   }));
   assert.equal(await databaseReady(), true, 'mongos supports transactions');
   hello.mock.restore();
+});
+
+test('a stalled readiness command is cancelled before the five-second HTTP deadline', async t => {
+  await testDatabase(t);
+  const stalled = t.mock.method(mongoose.connection.db, 'command', async (command, { signal }) => {
+    assert.equal(command.hello, 1);
+    await delay(5000, undefined, { signal });
+  });
+  await assert.rejects(databaseReady(), { name: 'AbortError' });
+  stalled.mock.restore();
+  assert.equal(await databaseReady(), true);
 });
