@@ -92,7 +92,12 @@ test('authorization and atomic order changes with local MongoDB', async t => {
   assert.equal(gateway.mock.callCount(), 0);
   await status(a, { paymentStatus: 'paid' }, 403);
   await status(a, { orderStatus: 'confirmed' }, 409);
-  const gatewayId = (await begin(a, buyer)).data.razorpayOrderId;
+  const { razorpayOrderId: gatewayId, amount } = (await begin(a, buyer)).data;
+  let captured = false;
+  const lookup = t.mock.method(require('../config/razorpay').payments, 'fetch', async id => ({
+    id, order_id: gatewayId, amount, currency: 'INR', amount_refunded: 0,
+    status: captured ? 'captured' : 'authorized', captured,
+  }));
   assert.equal((await begin(a, buyer)).data.razorpayOrderId, gatewayId);
   assert.equal(gateway.mock.callCount(), 1);
   await begin(b, buyer);
@@ -104,13 +109,19 @@ test('authorization and atomic order changes with local MongoDB', async t => {
   await verify(payment, other, 403);
   await verify({ ...payment, internalOrderId: b }, buyer, 400);
   await verify({ ...payment, razorpay_signature: '0'.repeat(64) }, buyer, 400);
+  assert.equal(lookup.mock.callCount(), 0);
+  await verify(payment, buyer, 409);
+  assert.equal(alerts.mock.callCount(), 0);
+  captured = true;
   assert.equal((await Order.findById(a)).payment.status, 'pending');
   assert.equal((await Order.findById(b)).payment.status, 'pending');
   const [paid, concurrent] = await Promise.all([verify(payment, buyer), verify(payment, buyer)]);
   assert.equal(concurrent.data.payment.transactionId, 'pay_test');
   assert.equal(paid.data.payment.method, 'card');
   assert.equal(paid.data.payment.status, 'paid');
+  const lookups = lookup.mock.callCount();
   await verify(payment, buyer);
+  assert.equal(lookup.mock.callCount(), lookups);
   assert.equal(alerts.mock.callCount(), 1);
 
   await status(a, { orderStatus: 'cancelled' }, 400);
@@ -138,6 +149,8 @@ test('authorization and atomic order changes with local MongoDB', async t => {
   assert.equal(cancellationEmails.callCount(), 1);
   assert.equal(cancellationEmails.calls[0].arguments[0], buyer.user.email);
   assert.equal(cancellationEmails.calls[0].arguments[1].orderStatus, 'cancelled');
+  // Start the separate COD scenarios with a fresh checkout quota.
+  await require('../middleware/rateLimiter').checkoutLimiter.resetKey('127.0.0.1');
   const cod = await place('cod', 'delivery');
   await begin(cod, buyer, 409);
   const confirmed = await status(cod, { orderStatus: 'confirmed' });
@@ -165,7 +178,6 @@ test('authorization and atomic order changes with local MongoDB', async t => {
   assert.equal(cancellationEmails.callCount(), 1, 'a rolled back cancellation must not send a notice');
   // Test edits between pricing and the first write. The other variant still has
   // stock, so checking two independent array paths would be insufficient.
-  await require('../middleware/rateLimiter').checkoutLimiter.resetKey('127.0.0.1');
   const [first, second] = product.variants;
   const cart = {
     items: [first, second].map(v => ({ productId: product.id, variantId: v.variantId, quantity: 1 })),

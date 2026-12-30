@@ -81,6 +81,25 @@ exports.createRazorpayOrder = async (actor, orderId) => {
   };
 };
 
+// A signed checkout response can arrive before the payment is captured.
+async function requireCapturedPayment(order, paymentId) {
+  const amount = toPaise(order.pricing.totalAmount);
+  if (!amount) throw new ServiceError(409, 'Order amount requires review.');
+  let payment;
+  try {
+    payment = await razorpay.payments.fetch(paymentId);
+  } catch {
+    throw new ServiceError(502, 'Unable to check payment. Retry verification before paying again.');
+  }
+  if (payment?.id !== paymentId || payment.order_id !== order.payment.razorpayOrderId ||
+      payment.currency !== 'INR' || payment.amount !== amount) {
+    throw new ServiceError(502, 'Payment details do not match this order.');
+  }
+  if (payment.status !== 'captured' || payment.captured !== true || payment.amount_refunded !== 0) {
+    throw new ServiceError(409, 'Payment capture is unconfirmed. Check the payment before retrying.');
+  }
+}
+
 exports.verifyPayment = async (actor, values) => {
   const { internalOrderId, razorpay_order_id, razorpay_payment_id: paymentId, razorpay_signature } = values;
   if (!validGatewayId(razorpay_order_id) ||
@@ -102,6 +121,7 @@ exports.verifyPayment = async (actor, values) => {
     return { order, alreadyVerified: true };
   }
   if (!pendingPayment(order)) throw new ServiceError(409, 'Order is no longer payable.');
+  await requireCapturedPayment(order, paymentId);
   const updated = await Order.findOneAndUpdate(
     { ...pendingFilter(order), 'payment.razorpayOrderId': gatewayId },
     { $set: {
