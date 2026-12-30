@@ -15,7 +15,7 @@ const uploadRoutes = require("./routes/uploadRoutes");
 
 const app = express();
 const { allowedOrigins, trustProxy } = require("./config/environment").httpConfig();
-// Trust only the nearest proxy on Render. Earlier forwarded entries can come from clients.
+// Express walks the chain from the socket and stops at the first untrusted address.
 app.set("trust proxy", trustProxy);
 app.set("json replacer", writeJson);
 app.set("query parser", "simple");
