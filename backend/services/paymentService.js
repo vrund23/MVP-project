@@ -254,5 +254,17 @@ exports.handleWebhook = async (body, signature) => {
     'payment.transactionId': paymentId, 'payment.refundedPaise': refundedPaise,
     'payment.status': refundedPaise === payment.amount ? 'refunded' : 'paid',
   } }, { runValidators: true });
-  if (!result.matchedCount) throw new ServiceError(503, 'Retry payment reconciliation.');
+  if (result.matchedCount) return;
+
+  // Another delivery may have committed first. Acknowledge only if this
+  // purchase and transaction already reflect this refund or a later one.
+  const applied = await Order.exists({
+    ...purchase(order), 'payment.razorpayOrderId': payment.order_id,
+    'payment.transactionId': paymentId,
+    $or: [
+      { 'payment.status': 'paid', 'payment.refundedPaise': { $gte: refundedPaise, $lt: payment.amount } },
+      { 'payment.status': 'refunded', 'payment.refundedPaise': payment.amount },
+    ],
+  });
+  if (!applied) throw new ServiceError(503, 'Retry payment reconciliation.');
 };

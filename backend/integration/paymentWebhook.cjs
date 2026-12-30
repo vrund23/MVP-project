@@ -26,7 +26,7 @@ test('signed Razorpay reconciliation on a disposable replica set', async t => {
   const customer = new (require('mongoose').Types.ObjectId)();
   async function seed(orderStatus) {
     const { insertedId } = await Order.collection.insertOne({
-      customer, orderStatus, pricing: { totalAmount: 1.15 },
+      customer, orderStatus, pricing: { totalAmount: payment.amount / 100 },
       payment: { method: 'card', razorpayOrderId: payment.order_id, status: 'pending' },
     });
     return insertedId;
@@ -131,8 +131,52 @@ test('signed Razorpay reconciliation on a disposable replica set', async t => {
     assert.equal(alerts.mock.callCount(), 1);
   });
 
+  await t.test('overlapping ₹5 refund deliveries on a cancelled ₹10 order both succeed', async t => {
+    Object.assign(payment, { id: 'pay_four', order_id: 'order_four', amount: 1000, amount_refunded: 500 });
+    const cancelled = await seed('cancelled');
+    await Order.updateOne({ _id: cancelled }, { $set: {
+      'payment.status': 'paid', 'payment.transactionId': payment.id,
+    } });
+    refunds.length = 0;
+    const first = { id: 'rfnd_a', payment_id: payment.id, currency: 'INR', amount: 500, status: 'processed' };
+    refunds.push(first);
+    const write = Order.updateOne.bind(Order);
+    let gate;
+    t.mock.method(Order, 'updateOne', async (...args) => {
+      // Make both requests read the same original balance before either write.
+      const current = gate;
+      if (++current.arrivals === 2) current.release();
+      await current.ready;
+      return write(...args);
+    });
+    async function deliver(refundId, amount, status) {
+      const { promise, resolve } = Promise.withResolvers();
+      gate = { ready: promise, release: resolve, arrivals: 0 };
+      const results = await Promise.allSettled([send(processed(refundId)), send(processed(refundId))]);
+      for (const result of results) if (result.status === 'rejected') throw result.reason;
+      const saved = await Order.findById(cancelled);
+      assert.equal(saved.payment.refundedPaise, amount);
+      assert.equal(saved.payment.status, status);
+      assert.equal(saved.orderStatus, 'cancelled');
+      assert.equal(alerts.mock.callCount(), 1);
+    }
+    await deliver(first.id, 500, 'paid');
+    refunds.push({ ...first, id: 'rfnd_b' });
+    Object.assign(payment, { amount_refunded: 1000, status: 'refunded' });
+    await deliver('rfnd_b', 1000, 'refunded');
+  });
+
+  await t.test('an unresolved write conflict still requests a retry', async t => {
+    Object.assign(payment, { id: 'pay_conflict', order_id: 'order_conflict' });
+    await seed('cancelled');
+    refunds.length = 0;
+    refunds.push({ id: 'rfnd_conflict', payment_id: payment.id, currency: 'INR', amount: 1000, status: 'processed' });
+    t.mock.method(Order, 'updateOne', async () => ({ matchedCount: 0 }));
+    await send(processed('rfnd_conflict'), 503);
+  });
+
   await t.test('a refund arriving first never confirms or sends a receipt', async () => {
-    Object.assign(payment, { id: 'pay_three', order_id: 'order_three', amount_refunded: 115, status: 'refunded' });
+    Object.assign(payment, { id: 'pay_three', order_id: 'order_three', amount: 115, amount_refunded: 115, status: 'refunded' });
     const early = await seed('placed');
     refunds.length = 0;
     refunds.push({ id: 'rfnd_early', payment_id: payment.id, currency: 'INR', amount: 115, status: 'processed' });
