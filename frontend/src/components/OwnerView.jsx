@@ -72,6 +72,11 @@ function formatDate(iso) {
   });
 }
 
+function netPaidPaise(order) {
+  if (order.payment?.status !== 'paid' || order.orderStatus === 'cancelled') return 0;
+  return Math.round((order.pricing?.totalAmount || 0) * 100) - (order.payment.refundedPaise || 0);
+}
+
 function formatRupees(amount) {
   return `₹${Number(amount || 0).toLocaleString('en-IN')}`;
 }
@@ -230,6 +235,20 @@ function OrderCard({ order, onStatusAdvance, onCancel, updating, updateError }) 
           }}>
             {payment?.status?.toUpperCase() || 'PENDING'}
           </span>
+          {payment?.refundedPaise > 0 && (
+            <div>Refunded {formatRupees(payment.refundedPaise / 100)}</div>
+          )}
+          {payment?.method !== 'cod' && payment?.transactionId && (
+            <div style={{ overflowWrap: 'anywhere', marginTop: 6 }}>
+              Razorpay · {payment.transactionId}
+              {isCancelled && payment.status === 'paid' && (
+                <div style={{ color: COLORS.dark, fontWeight: 700 }}>
+                  Refund due {formatRupees(pricing.totalAmount - (payment.refundedPaise || 0) / 100)}.
+                  Check existing refunds in Razorpay before issuing one.
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Kitchen Alert */}
@@ -268,7 +287,7 @@ function OrderCard({ order, onStatusAdvance, onCancel, updating, updateError }) 
 
         {/* Actions */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', paddingTop: 4 }}>
-          {unpaidOnline && !isCancelled && !isDelivered && <span>Awaiting online payment</span>}
+          {unpaidOnline && !isCancelled && !isDelivered && <span>{payment?.status === 'refunded' ? 'Refunded · review fulfillment' : 'Awaiting online payment'}</span>}
           {!unpaidOnline && !isDelivered && !isCancelled && nextStatus && (
             <button
               disabled={updating || !!updateError}
@@ -333,8 +352,8 @@ function DashboardTab({ orders, products, loading }) {
   const inKitchenCount = orders.filter(o => o.orderStatus === 'in_kitchen').length;
   const catalogCount = products.length;
   const onlineRevenue = orders
-    .filter(o => o.payment?.status === 'paid')
-    .reduce((sum, o) => sum + (o.pricing?.totalAmount || 0), 0);
+    .filter(o => o.payment?.method !== 'cod')
+    .reduce((sum, o) => sum + netPaidPaise(o), 0) / 100;
 
   const recentOrders = [...orders]
     .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
@@ -1296,7 +1315,7 @@ function CustomersTab({ orders, loading }) {
         map[c._id] = { ...c, orderCount: 0, totalSpend: 0 };
       }
       map[c._id].orderCount += 1;
-      map[c._id].totalSpend += ord.pricing?.totalAmount || 0;
+      map[c._id].totalSpend += netPaidPaise(ord) / 100;
       return map;
     }, {})
   );

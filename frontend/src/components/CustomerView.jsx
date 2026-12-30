@@ -1010,7 +1010,13 @@ export default function CustomerView({ user }) {
                           </div>
                         )}
                         {ord.payment?.status === 'paid' && (
-                          <span style={{ color: C.dark, fontWeight: 600, fontSize: 13 }}>Paid</span>
+                          <span style={{ color: C.dark, fontWeight: 600, fontSize: 13 }}>
+                            Paid{ord.payment.refundedPaise > 0 && ` · ₹${(ord.payment.refundedPaise / 100).toFixed(2)} refunded`}
+                            {ord.orderStatus === 'cancelled' && ord.payment.method !== 'cod' && ' · Refund due'}
+                          </span>
+                        )}
+                        {ord.payment?.status === 'refunded' && (
+                          <span style={{ color: C.dark, fontWeight: 600, fontSize: 13 }}>Refunded</span>
                         )}
 
                         {/* Cancel */}
