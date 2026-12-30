@@ -8,9 +8,13 @@ function ownerRegistrationAllowed(input) {
   return timingSafeEqual(Buffer.from(input), Buffer.from(secret));
 }
 
+function tokenContext() {
+  return { issuer: 'm-chocolates-api', audience: 'm-chocolates:' + (process.env.STORE_ENV || 'local') };
+}
+
 function issueToken(user) {
   return jwt.sign({ id: String(user._id), role: user.role }, jwtSecret(), {
-    algorithm: 'HS256', expiresIn: user.role === 'owner' ? '12h' : '30d',
+    ...tokenContext(), algorithm: 'HS256', expiresIn: user.role === 'owner' ? '12h' : '30d',
   });
 }
 
@@ -18,7 +22,7 @@ function verifyToken(token) {
   const secret = jwtSecret();
   let claims;
   try {
-    claims = jwt.verify(token, secret, { algorithms: ['HS256'], maxAge: '30d' });
+    claims = jwt.verify(token, secret, { ...tokenContext(), algorithms: ['HS256'], maxAge: '30d' });
   } catch (error) {
     if (error instanceof jwt.JsonWebTokenError) return null;
     throw error;
@@ -27,7 +31,7 @@ function verifyToken(token) {
       !['owner', 'customer'].includes(claims.role) ||
       !Number.isSafeInteger(claims.exp) || !Number.isSafeInteger(claims.iat) ||
       claims.iat > Math.floor(Date.now() / 1000) ||
-      (claims.role === 'owner' && claims.exp - claims.iat > 12 * 3600)) return null;
+      claims.exp <= claims.iat || claims.exp - claims.iat > (claims.role === 'owner' ? 12 * 3600 : 30 * 86400)) return null;
   return claims;
 }
 

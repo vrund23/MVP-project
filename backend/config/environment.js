@@ -38,13 +38,15 @@ function httpConfig(env = process.env) {
   const mode = env.NODE_ENV ?? 'development';
   if (!['development', 'test', 'production'].includes(mode)) fail('INVALID_NODE_ENV');
   const production = mode === 'production';
+  if ((env.RENDER === 'true' || env.STORE_ENV) && !production) fail('REQUIRE_PRODUCTION_NODE_ENV');
   const allowedOrigins = new Set(production ? [] : ['http://localhost:3000', 'http://localhost:5173']);
   const origin = env.FRONTEND_URL;
   if (!origin && production) fail('MISSING_FRONTEND_URL');
   if (origin) {
     const url = URL.parse(origin);
     if (!url || !/^https?:\/\/[^/\\@?#*\s\x00-\x1f]+\/?$/i.test(origin) ||
-        (production && url.protocol !== 'https:')) fail('INVALID_FRONTEND_URL');
+        (production && (url.protocol !== 'https:' ||
+          /(^|\.)localhost\.?$|^127\.|^0\.0\.0\.0$|^\[::1\]$/i.test(url.hostname)))) fail('INVALID_FRONTEND_URL');
     allowedOrigins.add(url.origin);
   }
   // Port zero lets the OS allocate an available TCP port for local tests.
@@ -138,6 +140,35 @@ function mailAddresses(env, user) {
   return { from, kitchen };
 }
 
+// NODE_ENV controls runtime defaults. STORE_ENV binds hosted credentials to
+// the intended data set. Never infer a production target from payment keys.
+function checkDeployment(env, options) {
+  const secrets = [env.JWT_SECRET, env.OWNER_REGISTER_SECRET, env.RAZORPAY_KEY_SECRET,
+    env.RAZORPAY_WEBHOOK_SECRET, env.CLOUDINARY_API_SECRET, env.GMAIL_CLIENT_SECRET,
+    env.GMAIL_REFRESH_TOKEN, env.EMAIL_PASS, env.RESEND_API_KEY].filter(Boolean);
+  if (new Set(secrets).size !== secrets.length) fail('REUSED_SECRET');
+  if (env.NODE_ENV !== 'production') {
+    if (/^rzp_live_/i.test(env.RAZORPAY_KEY_ID || '')) fail('PAYMENT_MODE_MISMATCH');
+    return;
+  }
+  if (!['staging', 'production'].includes(env.STORE_ENV)) fail('INVALID_STORE_ENV');
+  const staging = env.STORE_ENV === 'staging';
+  const name = options.dbName;
+  if (!name || name !== env.EXPECTED_DB_NAME || /^(admin|config|local|test)$/i.test(name) ||
+      /^store_test_/i.test(name) || staging !== /_staging$/i.test(name)) fail('DATABASE_TARGET_MISMATCH');
+  if (!options.srvHost?.toLowerCase().endsWith('.mongodb.net') || !options.credentials?.username ||
+      !options.credentials.password ||
+      !options.tls || options.rejectUnauthorized === false || options.checkServerIdentity ||
+      options.tlsInsecure) fail('REQUIRE_SECURE_ATLAS');
+  if (env.NODE_TLS_REJECT_UNAUTHORIZED === '0') fail('INSECURE_TLS');
+  if (env.RAZORPAY_KEY_ID || env.RAZORPAY_KEY_SECRET || env.RAZORPAY_WEBHOOK_SECRET) {
+    if (!razorpayConfig(env) || !webhookSecret(env)) fail('INCOMPLETE_PAYMENT_SETTINGS');
+    if (!(staging ? /^rzp_test_[a-zA-Z0-9]+$/ : /^rzp_live_[a-zA-Z0-9]+$/).test(env.RAZORPAY_KEY_ID)) {
+      fail('PAYMENT_MODE_MISMATCH');
+    }
+  }
+}
+
 function serverConfig(env = process.env) {
   const http = httpConfig(env);
   const logLevel = env.LOG_LEVEL ?? 'info';
@@ -147,11 +178,13 @@ function serverConfig(env = process.env) {
   const uri = databaseUri(env.MONGODB_URI ?? '');
   // Parse hosts, ports and driver options locally. No DNS or connection until connect().
   const { MongoClient } = require('mongoose').mongo;
+  let options;
   try {
-    new MongoClient(uri);
+    options = new MongoClient(uri).options;
   } catch {
     fail('INVALID_MONGODB_URI');
   }
+  checkDeployment(env, options);
   const disabled = [];
   if (!razorpayConfig(env)) disabled.push('online payments');
   else if (!webhookSecret(env)) disabled.push('payment recovery and refund sync');

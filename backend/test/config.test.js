@@ -73,7 +73,10 @@ test('partial credentials cannot enable providers and complete local fixtures pa
   assert.equal(cloudinaryConfig(env), null);
   assert.equal(mailConfig(env), null);
   const complete = { ...env, RAZORPAY_KEY_SECRET: secret(), CLOUDINARY_API_SECRET: secret(), EMAIL_PASS: secret() };
-  for (const RAZORPAY_WEBHOOK_SECRET of [undefined, 'short', complete.RAZORPAY_KEY_SECRET, required.JWT_SECRET]) {
+  for (const RAZORPAY_WEBHOOK_SECRET of [complete.RAZORPAY_KEY_SECRET, required.JWT_SECRET]) {
+    assert.throws(() => serverConfig({ ...complete, RAZORPAY_WEBHOOK_SECRET }), { code: 'REUSED_SECRET' });
+  }
+  for (const RAZORPAY_WEBHOOK_SECRET of [undefined, 'short']) {
     assert.deepEqual(serverConfig({ ...complete, RAZORPAY_WEBHOOK_SECRET }).disabled, ['payment recovery and refund sync']);
   }
   assert.deepEqual(serverConfig({ ...complete, RAZORPAY_WEBHOOK_SECRET: secret() }).disabled, []);
@@ -103,4 +106,41 @@ test('SMTP chooses TLS by port and accepts single sender and kitchen mailboxes o
   ]) {
     assert.throws(() => mailConfig({ ...env, [field]: value }), { code: 'INVALID_' + field });
   }
+});
+
+test('hosted deployments bind Atlas targets, TLS and payment mode before connecting', () => {
+  const password = secret();
+  const uri = name => `mongodb+srv://fixture:${password}@cluster.example.mongodb.net/${name}`;
+  const live = { ...required, NODE_ENV: 'production', STORE_ENV: 'production',
+    FRONTEND_URL: 'https://shop.example.test', EXPECTED_DB_NAME: 'bakery', MONGODB_URI: uri('bakery'),
+    RAZORPAY_KEY_ID: 'rzp_live_fixture', RAZORPAY_KEY_SECRET: secret(), RAZORPAY_WEBHOOK_SECRET: secret() };
+  const stage = { ...live, STORE_ENV: 'staging', EXPECTED_DB_NAME: 'bakery_staging',
+    MONGODB_URI: uri('bakery_staging'), RAZORPAY_KEY_ID: 'rzp_test_fixture' };
+  for (const env of [stage, live]) {
+    assert.deepEqual([...serverConfig(env).allowedOrigins], [env.FRONTEND_URL]);
+    assert.ok(serverConfig({ ...env, RAZORPAY_KEY_ID: '', RAZORPAY_KEY_SECRET: '',
+      RAZORPAY_WEBHOOK_SECRET: '' }).disabled.includes('online payments'));
+  }
+  for (const [change, code] of [
+    [{ STORE_ENV: '' }, 'INVALID_STORE_ENV'],
+    [{ RENDER: 'true', NODE_ENV: 'development' }, 'REQUIRE_PRODUCTION_NODE_ENV'],
+    [{ FRONTEND_URL: 'https://localhost:3000' }, 'INVALID_FRONTEND_URL'],
+    [{ EXPECTED_DB_NAME: 'another' }, 'DATABASE_TARGET_MISMATCH'],
+    [{ STORE_ENV: 'staging' }, 'DATABASE_TARGET_MISMATCH'],
+    [{ ...stage, STORE_ENV: 'production' }, 'DATABASE_TARGET_MISMATCH'],
+    [{ MONGODB_URI: uri(''), EXPECTED_DB_NAME: 'test' }, 'DATABASE_TARGET_MISMATCH'],
+    [{ RAZORPAY_KEY_ID: stage.RAZORPAY_KEY_ID }, 'PAYMENT_MODE_MISMATCH'],
+    [{ ...stage, RAZORPAY_KEY_ID: live.RAZORPAY_KEY_ID }, 'PAYMENT_MODE_MISMATCH'],
+    [{ RAZORPAY_WEBHOOK_SECRET: '' }, 'INCOMPLETE_PAYMENT_SETTINGS'],
+    [{ GMAIL_REFRESH_TOKEN: live.JWT_SECRET }, 'REUSED_SECRET'],
+    [{ NODE_TLS_REJECT_UNAUTHORIZED: '0' }, 'INSECURE_TLS'],
+    [{ MONGODB_URI: 'mongodb://127.0.0.1/bakery' }, 'REQUIRE_SECURE_ATLAS'],
+    ...['tls=false', 'ssl=false', 'tlsInsecure=true', 'tlsAllowInvalidCertificates=true',
+      'tlsAllowInvalidHostnames=true'].map(flag => [{ MONGODB_URI: uri('bakery?' + flag) }, 'REQUIRE_SECURE_ATLAS']),
+  ]) {
+    assert.throws(() => serverConfig({ ...live, ...change }), err =>
+      err.code === code && !err.stack.includes(password), code);
+  }
+  assert.throws(() => serverConfig({ ...required, RAZORPAY_KEY_ID: live.RAZORPAY_KEY_ID }),
+    { code: 'PAYMENT_MODE_MISMATCH' });
 });

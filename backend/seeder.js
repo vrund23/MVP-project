@@ -32,9 +32,23 @@ async function seedCatalog(catalog = bundled) {
 }
 
 async function main() {
-  require('./config/environment').loadEnvironment();
+  const { databaseUri, loadEnvironment } = require('./config/environment');
+  loadEnvironment();
+  if (process.env.RENDER === 'true' || process.env.NODE_ENV === 'production' || process.env.STORE_ENV) {
+    logger.error('Hosted catalog seeding disabled');
+    process.exitCode = 1;
+    return;
+  }
+  // Do not let an accidentally copied Atlas URI seed a hosted catalog.
+  const uri = databaseUri();
+  const { hosts, directConnection } = new mongoose.mongo.MongoClient(uri).options;
+  if (!directConnection || hosts.length !== 1 || !['127.0.0.1', '::1', 'localhost'].includes(hosts[0].host)) {
+    logger.error('Catalog seeding requires a direct local connection');
+    process.exitCode = 1;
+    return;
+  }
   try {
-    await connectDatabase();
+    await connectDatabase(uri);
     const count = await seedCatalog();
     logger.info(count ? 'Seeded catalog' : 'Skipped seeding because products already exist', { count });
   } finally {
