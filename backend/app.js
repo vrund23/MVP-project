@@ -69,6 +69,12 @@ app.get("/api/ready", validateQuery, async (_req, res) => {
   res.status(200).json({ success: true, status: "ready" });
 });
 
+// Razorpay signs the exact bytes. Gateway retries must not share a shopper's quota.
+app.post("/api/payments/webhook", validateQuery,
+  express.raw({ type: "application/json", limit: "10kb", inflate: false }),
+  require("./controllers/paymentController").webhook);
+app.all("/api/payments/webhook", methodNotAllowed("POST"));
+
 // Count other API calls before processing filters or bodies. OPTIONS is free.
 app.use("/api", apiLimiter, validateQuery);
 app.all("/api/health", methodNotAllowed("GET"));

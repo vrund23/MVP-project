@@ -81,6 +81,15 @@ function razorpayConfig(env = process.env) {
   return { key_id, key_secret };
 }
 
+function webhookSecret(env = process.env) {
+  const secret = env.RAZORPAY_WEBHOOK_SECRET;
+  if (!secret || secret.length < 32 || /\s/.test(secret) ||
+      [env.RAZORPAY_KEY_ID, env.RAZORPAY_KEY_SECRET, env.JWT_SECRET, env.OWNER_REGISTER_SECRET].includes(secret)) {
+    return null;
+  }
+  return secret;
+}
+
 function cloudinaryConfig(env = process.env) {
   const { CLOUDINARY_CLOUD_NAME: cloud_name, CLOUDINARY_API_KEY: api_key, CLOUDINARY_API_SECRET: api_secret } = env;
   if (!cloud_name || !/^[a-z\d_-]+$/i.test(cloud_name) ||
@@ -145,6 +154,7 @@ function serverConfig(env = process.env) {
   }
   const disabled = [];
   if (!razorpayConfig(env)) disabled.push('online payments');
+  else if (!webhookSecret(env)) disabled.push('payment recovery and refund sync');
   if (!cloudinaryConfig(env)) disabled.push('catalog uploads');
   if (!mailConfig(env)) disabled.push('transactional email');
   return { ...http, uri, disabled, logLevel };
@@ -168,5 +178,5 @@ if (require.main === module) {
 
 module.exports = {
   ConfigurationError, loadEnvironment, checkEnvironment, serverConfig, httpConfig, databaseUri, jwtSecret, ownerSecret,
-  razorpayConfig, cloudinaryConfig, mailConfig,
+  razorpayConfig, webhookSecret, cloudinaryConfig, mailConfig,
 };

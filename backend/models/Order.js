@@ -125,6 +125,7 @@ const orderSchema = new mongoose.Schema(
         default: 'pending'
       },
       razorpayOrderId: String,
+      refundedPaise: { type: Number, min: 0, default: 0 },
       transactionId: {
         type: String,
         default: ''
@@ -159,6 +160,8 @@ const orderSchema = new mongoose.Schema(
 orderSchema.index({ customer: 1, checkoutKey: 1 }, {
   unique: true, partialFilterExpression: { checkoutKey: { $type: 'string' } },
 });
+
+orderSchema.index({ 'payment.razorpayOrderId': 1 }, { sparse: true });
 
 // The ID breaks ties when several orders share a timestamp.
 orderSchema.index({ customer: 1, createdAt: -1, _id: -1 });

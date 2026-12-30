@@ -1,4 +1,6 @@
 const crypto = require('node:crypto');
+const { readJson } = require('../serialization');
+const { webhookSecret } = require('../config/environment');
 const { toPaise } = require('../money');
 const razorpay = require('../config/razorpay');
 const Order = require('../models/Order');
@@ -81,20 +83,25 @@ exports.createRazorpayOrder = async (actor, orderId) => {
   };
 };
 
-// A signed checkout response can arrive before the payment is captured.
-async function requireCapturedPayment(order, paymentId) {
-  const amount = toPaise(order.pricing.totalAmount);
-  if (!amount) throw new ServiceError(409, 'Order amount requires review.');
-  let payment;
+async function fetchPayment(paymentId) {
   try {
-    payment = await razorpay.payments.fetch(paymentId);
+    return await razorpay.payments.fetch(paymentId);
   } catch {
     throw new ServiceError(502, 'Unable to check payment. Retry verification before paying again.');
   }
+}
+
+function checkPayment(order, paymentId, payment) {
+  const amount = toPaise(order.pricing.totalAmount);
+  if (!amount) throw new ServiceError(409, 'Order amount requires review.');
   if (payment?.id !== paymentId || payment.order_id !== order.payment.razorpayOrderId ||
       payment.currency !== 'INR' || payment.amount !== amount) {
     throw new ServiceError(502, 'Payment details do not match this order.');
   }
+}
+
+// A signed checkout response can arrive before the payment is captured.
+function requireCapturedPayment(payment) {
   if (payment.status !== 'captured' || payment.captured !== true || payment.amount_refunded !== 0) {
     throw new ServiceError(409, 'Payment capture is unconfirmed. Check the payment before retrying.');
   }
@@ -121,7 +128,15 @@ exports.verifyPayment = async (actor, values) => {
     return { order, alreadyVerified: true };
   }
   if (!pendingPayment(order)) throw new ServiceError(409, 'Order is no longer payable.');
-  await requireCapturedPayment(order, paymentId);
+  const payment = await fetchPayment(paymentId);
+  checkPayment(order, paymentId, payment);
+  requireCapturedPayment(payment);
+  return confirmPayment(order, paymentId, actor);
+};
+
+// The callback and the webhook compete for a single pending-to-paid transition.
+async function confirmPayment(order, paymentId, actor) {
+  const gatewayId = order.payment.razorpayOrderId;
   const updated = await Order.findOneAndUpdate(
     { ...pendingFilter(order), 'payment.razorpayOrderId': gatewayId },
     { $set: {
@@ -140,6 +155,104 @@ exports.verifyPayment = async (actor, values) => {
     return { order: paid, alreadyVerified: true };
   }
   // When the owner assists with checkout the receipt still goes to the buyer.
-  dispatchOrderConfirmationAlerts(String(updated.customer) === actor.id ? actor.email : null, updated);
+  dispatchOrderConfirmationAlerts(String(updated.customer) === actor?.id ? actor.email : null, updated);
   return { order: updated, alreadyVerified: false };
+}
+
+function signedEvent(body, signature) {
+  const secret = webhookSecret();
+  if (!secret || !razorpay) throw new ServiceError(503, 'Payment webhook is unavailable.');
+  if (!Buffer.isBuffer(body)) throw new ServiceError(415, 'JSON is required.');
+  if (typeof signature !== 'string' || !/^[0-9a-f]{64}$/i.test(signature) ||
+      !crypto.timingSafeEqual(crypto.createHmac('sha256', secret).update(body).digest(), Buffer.from(signature, 'hex'))) {
+    throw new ServiceError(400, 'Invalid webhook signature.');
+  }
+  try {
+    const data = JSON.parse(body.toString('utf8'), readJson);
+    if (typeof data?.event === 'string') return data;
+  } catch {
+    // Do not echo the provider payload or parser error.
+  }
+  throw new ServiceError(400, 'Invalid webhook event.');
+}
+
+// A payment's refunded amount alone can include refunds still being processed.
+// Cross-check the cumulative amount so retries never add the same refund twice.
+async function processedRefunds(payment, refundId) {
+  let list;
+  try {
+    list = await razorpay.payments.fetchMultipleRefund(payment.id, { count: 100 });
+  } catch {
+    throw new ServiceError(502, 'Unable to check refunds.');
+  }
+  const ids = new Set();
+  let total = 0;
+  if (!Array.isArray(list?.items)) throw new ServiceError(502, 'Invalid refund list.');
+  for (const refund of list.items) {
+    if (refund?.status !== 'processed') continue;
+    if (refund.payment_id !== payment.id || refund.currency !== 'INR' ||
+        typeof refund.id !== 'string' || !/^rfnd_[A-Za-z0-9_]+$/.test(refund.id) ||
+        ids.has(refund.id) || !Number.isSafeInteger(refund.amount) || refund.amount <= 0) {
+      throw new ServiceError(502, 'Invalid refund details.');
+    }
+    total += refund.amount;
+    ids.add(refund.id);
+  }
+  if (!total || total > payment.amount || total !== payment.amount_refunded || (refundId && !ids.has(refundId))) {
+    throw new ServiceError(503, 'Refund records require reconciliation.');
+  }
+  return total;
+}
+
+exports.handleWebhook = async (body, signature) => {
+  const { event, payload } = signedEvent(body, signature);
+  if (!['payment.captured', 'refund.processed'].includes(event)) return;
+  const refund = event === 'refund.processed';
+  const entity = refund ? payload?.refund?.entity : payload?.payment?.entity;
+  const paymentId = refund ? entity?.payment_id : entity?.id;
+  if (typeof paymentId !== 'string' || !/^pay_[A-Za-z0-9_]+$/.test(paymentId) ||
+      (refund && (typeof entity.id !== 'string' || !/^rfnd_[A-Za-z0-9_]+$/.test(entity.id)))) {
+    throw new ServiceError(400, 'Invalid webhook reference.');
+  }
+
+  // Only use the event as a lookup hint. The account can serve multiple stores.
+  const payment = await fetchPayment(paymentId);
+  if (payment?.id !== paymentId) throw new ServiceError(502, 'Invalid payment reference.');
+  if (!validGatewayId(payment.order_id)) return;
+  const matches = await Order.find({ 'payment.razorpayOrderId': payment.order_id }).limit(2);
+  if (!matches.length) return;
+  const [order] = matches;
+  if (matches.length !== 1 || !['card', 'online_upi'].includes(order.payment.method) ||
+      (order.payment.transactionId && order.payment.transactionId !== paymentId) ||
+      !['pending', 'paid', 'refunded'].includes(order.payment.status)) {
+    throw new ServiceError(409, 'Payment requires manual review.');
+  }
+  checkPayment(order, paymentId, payment);
+  if (payment.captured !== true || !['captured', 'refunded'].includes(payment.status)) {
+    throw new ServiceError(503, 'Capture is unconfirmed.');
+  }
+  const refundedPaise = refund || payment.amount_refunded !== 0
+    ? await processedRefunds(payment, refund ? entity.id : null) : 0;
+  if (payment.status === 'refunded' && refundedPaise !== payment.amount) {
+    throw new ServiceError(503, 'Refund records require reconciliation.');
+  }
+  if (order.payment.status === 'refunded' ||
+      (order.payment.status === 'paid' && refundedPaise <= (order.payment.refundedPaise || 0))) return;
+  if (!refundedPaise && pendingPayment(order)) {
+    await confirmPayment(order, paymentId);
+    return;
+  }
+
+  // A late capture on a cancellation needs a refund. A refund may also arrive
+  // first. Neither operation may reopen an order, restock it or alert the kitchen.
+  const result = await Order.updateOne({
+    ...purchase(order), orderStatus: order.orderStatus,
+    'payment.razorpayOrderId': payment.order_id, 'payment.status': order.payment.status,
+    'payment.transactionId': { $in: order.payment.transactionId ? [paymentId] : [null, ''] },
+    'payment.refundedPaise': { $in: order.payment.refundedPaise ? [order.payment.refundedPaise] : [0, null] },
+  }, { $set: {
+    'payment.transactionId': paymentId, 'payment.refundedPaise': refundedPaise,
+    'payment.status': refundedPaise === payment.amount ? 'refunded' : 'paid',
+  } }, { runValidators: true });
+  if (!result.matchedCount) throw new ServiceError(503, 'Retry payment reconciliation.');
 };
