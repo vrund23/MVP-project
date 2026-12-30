@@ -36,7 +36,8 @@ function httpConfig(env = process.env) {
     allowedOrigins.add(url.origin);
   }
   // Port zero lets the OS allocate an available TCP port for local tests.
-  return { port: portNumber(env.PORT ?? '5000', 'PORT', 0), allowedOrigins };
+  const renderWeb = env.RENDER === 'true' && env.RENDER_SERVICE_TYPE === 'web';
+  return { port: portNumber(env.PORT ?? '5000', 'PORT', 0), allowedOrigins, trustProxy: renderWeb ? 1 : false };
 }
 
 function databaseUri(uri = process.env.MONGODB_URI) {

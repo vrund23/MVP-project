@@ -4,7 +4,7 @@
 // Tests supply their own keys and mocks. AUTH_TEST_PORT is the only database input.
 const settings = new Set([
   'MONGODB_URI', 'JWT_SECRET', 'OWNER_REGISTER_SECRET', 'FRONTEND_URL',
-  'KITCHEN_NOTIFICATION_EMAIL', 'RESEND_API_KEY', 'LOG_LEVEL', 'PORT',
+  'KITCHEN_NOTIFICATION_EMAIL', 'RESEND_API_KEY', 'LOG_LEVEL', 'PORT', 'RENDER', 'RENDER_SERVICE_TYPE',
 ]);
 for (const key of Object.keys(process.env)) {
   if (settings.has(key.toUpperCase()) || /^(EMAIL|GMAIL|RAZORPAY|CLOUDINARY)_/i.test(key)) {

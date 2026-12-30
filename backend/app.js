@@ -14,6 +14,9 @@ const paymentRoutes = require("./routes/paymentRoutes");
 const uploadRoutes = require("./routes/uploadRoutes");
 
 const app = express();
+const { allowedOrigins, trustProxy } = require("./config/environment").httpConfig();
+// Trust only the nearest proxy on Render. Earlier forwarded entries can come from clients.
+app.set("trust proxy", trustProxy);
 app.set("json replacer", writeJson);
 app.set("query parser", "simple");
 app.use(requestContext);
@@ -24,8 +27,6 @@ app.use((req, res, next) => {
   next();
 });
 app.use(compression()); // Gzip/Brotli response compression
-
-const { allowedOrigins } = require("./config/environment").httpConfig();
 
 app.use(
   cors({
