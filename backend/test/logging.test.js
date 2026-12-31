@@ -137,3 +137,19 @@ test('a failing log sink does not change a successful response', async t => {
   await nextTurn();
   assert.equal(sink.mock.callCount(), 1);
 });
+
+test('unmatched routes log only a fixed category, never the requested URL', async t => {
+  const records = capture(t);
+  for (const [path, code] of [
+    ['/api/private-marker', 'UNKNOWN_API_ROUTE'],
+    ['/favicon.ico', 'MISSING_FAVICON'],
+    ['/apiary/private-marker', 'UNKNOWN_WEB_ROUTE'],
+  ]) {
+    const response = await fetch(new URL(path + '?token=private-marker', base));
+    assert.equal(response.status, 404);
+    assert.deepEqual(await response.json(), { success: false, message: 'Endpoint not found.' });
+    await nextTurn();
+    assert.equal(records().at(-1).code, code);
+  }
+  assert.doesNotMatch(JSON.stringify(records()), /private-marker/);
+});

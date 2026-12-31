@@ -64,6 +64,10 @@ function methodNotAllowed(...methods) {
 }
 
 function notFound(req, res) {
+  // Classify misses without recording user-controlled paths or query strings.
+  if (/^\/api(?:\/|$)/i.test(req.path)) res.locals.failureCode = 'UNKNOWN_API_ROUTE';
+  else if (req.path === '/favicon.ico') res.locals.failureCode = 'MISSING_FAVICON';
+  else res.locals.failureCode = 'UNKNOWN_WEB_ROUTE';
   return fail(res, 404, 'Endpoint not found.');
 }
 
