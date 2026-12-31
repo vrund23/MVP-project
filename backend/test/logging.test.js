@@ -86,6 +86,7 @@ test('one record per response excludes tokens, headers, raw URLs, identifiers an
 test('only successful sign-in logs the verified role and neither outcome logs credentials', async t => {
   const records = capture(t);
   const id = '1234567890abcdef01234567';
+  t.mock.method(require('../models/Session'), 'create', async data => ({ ...data, _id: id }));
   let correct = false;
   t.mock.method(User, 'findOne', () => ({ select: async () => ({
     _id: id, role: 'customer', email: 'buyer@example.test', matchPassword: async () => correct,

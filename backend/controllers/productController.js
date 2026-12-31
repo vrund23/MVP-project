@@ -51,7 +51,7 @@ exports.getProducts = async (req, res) => {
     filter.title = { $regex: escapeFilter(search), $options: "i" };
   }
 
-  const products = await Product.find(filter).select('title category subcategory badge description dietaryTags leadTimeHours isAvailable shelfLife variants').sort({ createdAt: -1 }).lean();
+  const products = await Product.find(filter).select('title category subcategory badge description dietaryTags leadTimeHours isAvailable shelfLife variants').sort({ createdAt: -1, _id: -1 }).lean();
 
   sendCatalog(res, {
     success: true,
@@ -176,7 +176,7 @@ function invalidProduct(res) {
 }
 
 exports.createProduct = async (req, res) => {
-  const input = readProduct(req.body);
+  const input = readProduct(req.body, true);
   if (!input) return invalidProduct(res);
   const product = await Product.create(input);
 
