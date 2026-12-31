@@ -26,6 +26,7 @@
     "mongoose": "^9.12.2",
     "multer": "^2.5.0",
     "nodemailer": "^10.1.4",
+    "otpauth": "9.6.0",
     "razorpay": "^2.9.8",
     "streamifier": "^0.1.1"
   }

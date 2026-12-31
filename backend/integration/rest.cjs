@@ -8,6 +8,7 @@ const secret = () => randomBytes(32).toString('hex');
 
 test('resource locations, partial updates, cancellation aliases and buyer history links', async t => {
   await testDatabase(t);
+  process.env.MFA_ENCRYPTION_KEY = secret();
   process.env.JWT_SECRET = secret();
   process.env.OWNER_REGISTER_SECRET = secret();
   const User = require('../models/User');
@@ -45,6 +46,7 @@ test('resource locations, partial updates, cancellation aliases and buyer histor
       ...(role === 'owner' && { ownerPasscode: process.env.OWNER_REGISTER_SECRET }),
     }, 201);
     assert.equal(account.location, '/api/auth/me');
+    if (role === 'owner') Object.assign(account, await require('../test-support/enroll')(origin + '/api', account));
     const profile = await request('GET', account.location, account.token);
     assert.equal(profile.user.id, account.user.id);
     return account.token;

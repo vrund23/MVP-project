@@ -5,6 +5,13 @@ const { validEmail, validPhone } = require('../validation');
 
 const userSchema = new mongoose.Schema(
   {
+    authVersion: { type: Number, default: 0 },
+    mfaSecret: { type: String, select: false },
+    lastStep: { type: Number, select: false },
+    recoveryHashes: { type: [String], default: undefined, select: false },
+    challenge: { type: new mongoose.Schema({
+      hash: String, version: Number, until: Date, attempts: Number, pending: String,
+    }, { _id: false }), select: false },
     name: {
       type: String,
       required: [true, 'Please enter your name'],
@@ -17,7 +24,7 @@ const userSchema = new mongoose.Schema(
       lowercase: true,
       trim: true,
       maxlength: 254,
-       validate: [validEmail, 'Please enter a valid email address']
+      validate: [validEmail, 'Please enter a valid email address']
     },
     password: {
       type: String,
@@ -52,6 +59,11 @@ userSchema.index({ role: 1 }, {
 userSchema.pre('save', async function () {
   if (!this.isModified('password')) {
     return;
+  }
+  if (!this.isNew) {
+    this.authVersion = (this.authVersion ?? 0) + 1;
+    this.set('challenge', undefined);
+    this.markModified('challenge');
   }
   const salt = await bcrypt.genSalt(10);
   this.password = await bcrypt.hash(this.password, salt);

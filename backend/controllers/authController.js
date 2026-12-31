@@ -1,13 +1,13 @@
-const { issueToken, jwtSecret, ownerRegistrationAllowed } = require('../config/auth');
+const { jwtSecret, ownerRegistrationAllowed } = require('../config/auth');
 const User = require('../models/User');
 const { validEmail, validPhone } = require('../validation');
 const { textFields } = require('../serialization');
 
-function signIn(req, user) {
-  const token = issueToken(user);
-  // Use the saved account for the log context, never a role supplied in the request.
-  if (req.context) req.context.actor = { id: String(user._id), role: user.role };
-  return token;
+const sessions = require('../services/sessionService');
+const mfa = require('../services/ownerMfa');
+
+function signIn(req, res, user) {
+  return user.role === 'owner' ? mfa.begin(req, res, user) : sessions.start(req, res, user);
 }
 
 // @desc    Register new user
@@ -45,6 +45,9 @@ exports.register = async (req, res) => {
   if (role === 'owner' && !ownerRegistrationAllowed(ownerPasscode)) {
     return res.status(403).json({ success: false, message: 'Owner registration denied.' });
   }
+  if (role === 'owner' && !process.env.MFA_ENCRYPTION_KEY) {
+    return res.status(503).json({ success: false, message: 'Owner verification is unavailable.' });
+  }
   jwtSecret(); // Fail before creating an account if signing is unavailable.
 
   // Check if user already exists
@@ -65,21 +68,8 @@ exports.register = async (req, res) => {
     role: role ?? 'customer'
   });
 
-  // 2. Sign Token
-  const token = signIn(req, user);
-
-  // 3. Send Success Response
-  res.location('/api/auth/me').status(201).json({
-    success: true,
-    message: 'Account registered successfully.',
-    token,
-    user: {
-      id: user._id,
-      name: user.name,
-      email: user.email,
-      role: user.role
-    }
-  });
+  res.location('/api/auth/me').status(201);
+  return signIn(req, res, user);
 };
 
 // @desc    Authenticate user & return token
@@ -96,7 +86,7 @@ exports.login = async (req, res) => {
   }
 
   // Find user and explicitly select password
-  const user = await User.findOne({ email: email.trim().toLowerCase() }).select('+password');
+  const user = await User.findOne({ email: email.trim().toLowerCase() }).select('+password +mfaSecret');
 
   if (!user) {
     return res.status(401).json({
@@ -113,20 +103,7 @@ exports.login = async (req, res) => {
     });
   }
 
-  // Sign Token
-  const token = signIn(req, user);
-
-  res.status(200).json({
-    success: true,
-    message: 'Login successful.',
-    token,
-    user: {
-      id: user._id,
-      name: user.name,
-      email: user.email,
-      role: user.role
-    }
-  });
+  return signIn(req, res, user);
 };
 
 // @desc    Get authenticated user profile

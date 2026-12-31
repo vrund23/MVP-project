@@ -12,9 +12,11 @@ function tokenContext() {
   return { issuer: 'm-chocolates-api', audience: 'm-chocolates:' + (process.env.STORE_ENV || 'local') };
 }
 
-function issueToken(user) {
-  return jwt.sign({ id: String(user._id), role: user.role }, jwtSecret(), {
-    ...tokenContext(), algorithm: 'HS256', expiresIn: user.role === 'owner' ? '12h' : '30d',
+const lifetimeSeconds = role => role === 'owner' ? 600 : 900;
+
+function issueToken(user, sid) {
+  return jwt.sign({ sid, id: String(user._id), role: user.role }, jwtSecret(), {
+    ...tokenContext(), algorithm: 'HS256', expiresIn: lifetimeSeconds(user.role),
   });
 }
 
@@ -22,17 +24,18 @@ function verifyToken(token) {
   const secret = jwtSecret();
   let claims;
   try {
-    claims = jwt.verify(token, secret, { ...tokenContext(), algorithms: ['HS256'], maxAge: '30d' });
+    claims = jwt.verify(token, secret, { ...tokenContext(), algorithms: ['HS256'], maxAge: '15m' });
   } catch (error) {
     if (error instanceof jwt.JsonWebTokenError) return null;
     throw error;
   }
-  if (typeof claims.id !== 'string' || !/^[a-f0-9]{24}$/i.test(claims.id) ||
+  if (typeof claims.sid !== 'string' || !/^[a-f0-9]{24}$/i.test(claims.sid) ||
+      typeof claims.id !== 'string' || !/^[a-f0-9]{24}$/i.test(claims.id) ||
       !['owner', 'customer'].includes(claims.role) ||
       !Number.isSafeInteger(claims.exp) || !Number.isSafeInteger(claims.iat) ||
       claims.iat > Math.floor(Date.now() / 1000) ||
-      claims.exp <= claims.iat || claims.exp - claims.iat > (claims.role === 'owner' ? 12 * 3600 : 30 * 86400)) return null;
+      claims.exp <= claims.iat || claims.exp - claims.iat > lifetimeSeconds(claims.role)) return null;
   return claims;
 }
 
-module.exports = { jwtSecret, ownerRegistrationAllowed, issueToken, verifyToken };
+module.exports = { jwtSecret, ownerRegistrationAllowed, issueToken, verifyToken, lifetimeSeconds };

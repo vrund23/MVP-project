@@ -24,9 +24,14 @@ test('checkout retries belong to one buyer and one purchase, including concurren
   await once(server, 'listening');
   const base = 'http://127.0.0.1:' + server.address().port + '/api';
 
-  const account = async name => require('../config/auth').issueToken(await User.create({
-    name, email: name + '@example.test', password: randomUUID(),
-  }));
+  const account = async name => {
+    const user = await User.create({ name, email: name + '@example.test', password: randomUUID() });
+    const session = await require('../models/Session').create({
+      user: user._id, role: user.role, version: 0, refreshHash: randomUUID(),
+      deadline: new Date(Date.now() + 60000), expiresAt: new Date(Date.now() + 60000),
+    });
+    return require('../config/auth').issueToken(user, session.id);
+  };
   const buyer = await account('buyer');
   const other = await account('other');
   const cake = require('../data/catalog.json')[0];

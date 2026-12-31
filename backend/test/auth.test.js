@@ -40,14 +40,14 @@ test('no default signing key or owner passcode, and shared keys are rejected', (
 });
 
 test('only signed, expiring sessions for recognized accounts are accepted', async () => {
-  const payload = { id: users.owner._id, role: 'owner' };
+  const payload = { sid: users.owner._id, id: users.owner._id, role: 'owner' };
   const sign = (claims, options) => jwt.sign(claims, process.env.JWT_SECRET, {
     issuer: 'm-chocolates-api', audience: 'm-chocolates:local', ...options,
   });
   const owner = verifyToken(tokens.owner);
-  assert.equal(owner.exp - owner.iat, 12 * 3600);
+  assert.equal(owner.exp - owner.iat, 600);
   const buyer = verifyToken(tokens.customer);
-  assert.equal(buyer.exp - buyer.iat, 30 * 86400);
+  assert.equal(buyer.exp - buyer.iat, 900);
   for (const token of [
     sign(payload, { issuer: 'other', expiresIn: 60 }),
     sign(payload, { audience: 'm-chocolates:production', expiresIn: 60 }),

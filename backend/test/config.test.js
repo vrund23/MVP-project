@@ -111,7 +111,7 @@ test('SMTP chooses TLS by port and accepts single sender and kitchen mailboxes o
 test('hosted deployments bind Atlas targets, TLS and payment mode before connecting', () => {
   const password = secret();
   const uri = name => `mongodb+srv://fixture:${password}@cluster.example.mongodb.net/${name}`;
-  const live = { ...required, NODE_ENV: 'production', STORE_ENV: 'production',
+  const live = { ...required, MFA_ENCRYPTION_KEY: secret(), NODE_ENV: 'production', STORE_ENV: 'production',
     FRONTEND_URL: 'https://shop.example.test', EXPECTED_DB_NAME: 'bakery', MONGODB_URI: uri('bakery'),
     RAZORPAY_KEY_ID: 'rzp_live_fixture', RAZORPAY_KEY_SECRET: secret(), RAZORPAY_WEBHOOK_SECRET: secret() };
   const stage = { ...live, STORE_ENV: 'staging', EXPECTED_DB_NAME: 'bakery_staging',
@@ -122,6 +122,8 @@ test('hosted deployments bind Atlas targets, TLS and payment mode before connect
       RAZORPAY_WEBHOOK_SECRET: '' }).disabled.includes('online payments'));
   }
   for (const [change, code] of [
+    [{ MFA_ENCRYPTION_KEY: '' }, 'INVALID_MFA_ENCRYPTION_KEY'],
+    [{ MFA_ENCRYPTION_KEY: live.JWT_SECRET }, 'REUSED_SECRET'],
     [{ STORE_ENV: '' }, 'INVALID_STORE_ENV'],
     [{ RENDER: 'true', NODE_ENV: 'development' }, 'REQUIRE_PRODUCTION_NODE_ENV'],
     [{ FRONTEND_URL: 'https://localhost:3000' }, 'INVALID_FRONTEND_URL'],

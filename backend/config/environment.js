@@ -143,7 +143,7 @@ function mailAddresses(env, user) {
 // NODE_ENV controls runtime defaults. STORE_ENV binds hosted credentials to
 // the intended data set. Never infer a production target from payment keys.
 function checkDeployment(env, options) {
-  const secrets = [env.JWT_SECRET, env.OWNER_REGISTER_SECRET, env.RAZORPAY_KEY_SECRET,
+  const secrets = [env.JWT_SECRET, env.MFA_ENCRYPTION_KEY, env.OWNER_REGISTER_SECRET, env.RAZORPAY_KEY_SECRET,
     env.RAZORPAY_WEBHOOK_SECRET, env.CLOUDINARY_API_SECRET, env.GMAIL_CLIENT_SECRET,
     env.GMAIL_REFRESH_TOKEN, env.EMAIL_PASS, env.RESEND_API_KEY].filter(Boolean);
   if (new Set(secrets).size !== secrets.length) fail('REUSED_SECRET');
@@ -185,6 +185,8 @@ function serverConfig(env = process.env) {
     fail('INVALID_MONGODB_URI');
   }
   checkDeployment(env, options);
+  if ((env.MFA_ENCRYPTION_KEY || env.NODE_ENV === 'production') &&
+      !/^[a-f0-9]{64}$/.test(env.MFA_ENCRYPTION_KEY || '')) fail('INVALID_MFA_ENCRYPTION_KEY');
   const disabled = [];
   if (!razorpayConfig(env)) disabled.push('online payments');
   else if (!webhookSecret(env)) disabled.push('payment recovery and refund sync');

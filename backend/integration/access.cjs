@@ -10,6 +10,7 @@ const secret = () => randomBytes(32).toString('hex');
 
 test('authorization and atomic order changes with local MongoDB', async t => {
   await testDatabase(t);
+  process.env.MFA_ENCRYPTION_KEY = secret();
   Object.assign(process.env, {
     JWT_SECRET: secret(), OWNER_REGISTER_SECRET: secret(),
     RAZORPAY_KEY_ID: 'fixture', RAZORPAY_KEY_SECRET: secret(),
@@ -43,7 +44,7 @@ test('authorization and atomic order changes with local MongoDB', async t => {
   }, null);
   const owners = await Promise.all([register('first', true), register('second', true)]);
   assert.deepEqual(owners.map(r => r.status).sort(), [201, 409]);
-  const owner = owners.find(r => r.status === 201);
+  const owner = await require('../test-support/enroll')(base, owners.find(r => r.status === 201));
   const buyer = await register('buyer');
   const other = await register('other');
   assert.equal(buyer.status, 201);

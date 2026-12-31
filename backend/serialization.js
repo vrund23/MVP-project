@@ -2,6 +2,7 @@
 
 // Apply the same JSON rules to plain objects, lean reads and Mongoose documents.
 const privateKeys = new Set(['__v', 'password', 'passwordHash', 'ownerPasscode', 'razorpay_signature',
+  'authVersion', 'mfaSecret', 'lastStep', 'recoveryHashes', 'challenge', 'refreshHash',
   'checkoutKey', 'checkoutFingerprint']);
 const reservedKeys = new Set(['__proto__', 'constructor', 'prototype']);
 

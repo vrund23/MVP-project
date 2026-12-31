@@ -9,6 +9,7 @@ const secret = () => randomBytes(32).toString('hex');
 
 test('catalog CRUD protects hidden products, reserved variants and stock', async t => {
   await testDatabase(t);
+  process.env.MFA_ENCRYPTION_KEY = secret();
   Object.assign(process.env, {
     JWT_SECRET: secret(), OWNER_REGISTER_SECRET: secret(),
     RAZORPAY_KEY_ID: 'fixture', RAZORPAY_KEY_SECRET: secret(),
@@ -45,10 +46,13 @@ test('catalog CRUD protects hidden products, reserved variants and stock', async
     return result;
   }
 
-  const register = async role => (await request('POST', '/auth/register', null, {
-    name: role, email: role + '@example.test', password: secret(), role,
-    ...(role === 'owner' && { ownerPasscode: process.env.OWNER_REGISTER_SECRET }),
-  }, 201)).token;
+  const register = async role => {
+    const result = await request('POST', '/auth/register', null, {
+      name: role, email: role + '@example.test', password: secret(), role,
+      ...(role === 'owner' && { ownerPasscode: process.env.OWNER_REGISTER_SECRET }),
+    }, 201);
+    return role === 'owner' ? (await require('../test-support/enroll')(base, result)).token : result.token;
+  };
   const owner = await register('owner');
   const buyer = await register('customer');
   const catalog = '/products/owner/catalog';

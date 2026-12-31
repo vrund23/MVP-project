@@ -44,7 +44,7 @@ app.use(
     // The matching route supplies its own Allow and CORS methods.
     methods: [],
     preflightContinue: true,
-    allowedHeaders: ["Content-Type", "Authorization", "Idempotency-Key"],
+    allowedHeaders: ["Content-Type", "Authorization", "Idempotency-Key", "X-CSRF-Token"],
     exposedHeaders: ["Location", "Link", "Allow", "Accept-Patch", "Retry-After", "X-Request-ID"],
   }),
 );

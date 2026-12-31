@@ -3,7 +3,7 @@
 // Preload only in the Node test runner, before any client is constructed.
 // Tests supply their own keys and mocks. AUTH_TEST_PORT is the only database input.
 const settings = new Set([
-  'STORE_ENV', 'EXPECTED_DB_NAME', 'MONGODB_URI', 'JWT_SECRET', 'OWNER_REGISTER_SECRET', 'FRONTEND_URL',
+  'MFA_ENCRYPTION_KEY', 'STORE_ENV', 'EXPECTED_DB_NAME', 'MONGODB_URI', 'JWT_SECRET', 'OWNER_REGISTER_SECRET', 'FRONTEND_URL',
   'KITCHEN_NOTIFICATION_EMAIL', 'RESEND_API_KEY', 'LOG_LEVEL', 'PORT', 'RENDER', 'RENDER_SERVICE_TYPE',
 ]);
 for (const key of Object.keys(process.env)) {

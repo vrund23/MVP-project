@@ -14,7 +14,7 @@ async function start() {
   const User = require("./models/User");
   const Product = require("./models/Product");
   const Order = require("./models/Order");
-  await Promise.all([User.init(), Product.init(), Order.init()]);
+  await Promise.all([require("./models/Session").init(), User.init(), Product.init(), Order.init()]);
 
   const server = require("./app").listen(port);
   await once(server, "listening");
