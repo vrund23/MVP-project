@@ -1,4 +1,7 @@
 {
+  "rewrites": [
+    { "source": "/session-api/:action(login|register|mfa|csrf|refresh|logout|logout-all)", "destination": "https://mvp-project-814z.onrender.com/api/auth/:action" }
+  ],
   "headers": [
     {
       "source": "/(.*)",

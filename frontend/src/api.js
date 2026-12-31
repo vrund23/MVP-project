@@ -3,38 +3,112 @@
 const defaultApi = import.meta.env?.PROD ? '/api' : 'http://localhost:5000/api';
 const BASE_URL = (import.meta.env?.VITE_API_URL?.trim() || defaultApi).replace(/\/+$/, '');
 
-// ─── Token Helpers ──────────────────────────────────────────────────────────
-const getToken = () => localStorage.getItem('m_token');
+// Keep refresh requests first-party on the current Vercel storefront.
+// The rewrite is deliberately limited to this one Render deployment.
+const AUTH = import.meta.env?.PROD && BASE_URL === 'https://mvp-project-814z.onrender.com/api'
+  ? '/session-api' : BASE_URL + '/auth';
+let access = null;
+let pending;
+const marker = 'm_session';
 
-async function request(url, options) {
-  const authorization = options?.headers?.Authorization;
-  let response;
+// Access credentials live in this tab only. The marker coordinates account
+// switches across tabs and has no authority to authenticate a request.
+function accept(data) {
+  if (data?.token && data.sessionId && data.user?.id && data.expiresIn > 0) {
+    access = { token: data.token, id: data.sessionId, until: Date.now() + data.expiresIn * 1000 };
+    localStorage.setItem(marker, access.id);
+  }
+  return data;
+}
+
+function clear(id) {
+  if (access?.id === id) access = null;
+  if (id && localStorage.getItem(marker) === id) {
+    localStorage.removeItem(marker);
+    window.dispatchEvent(new Event('session-expired'));
+  }
+}
+
+async function send(url, options) {
   try {
-    response = await fetch(url, options);
+    return await fetch(url, options);
   } catch {
-    // A disconnected client cannot tell whether a write committed.
     throw new Error(options?.method && options.method !== 'GET'
       ? 'No confirmation received. Check your connection and refresh before trying again.'
       : 'Could not reach the server. Check your connection and try again.');
   }
-  // A delayed response from an earlier session must not sign out a new user.
-  if (response.status === 401 && authorization && authorization === `Bearer ${getToken()}`) {
-    localStorage.removeItem('m_token');
-    window.dispatchEvent(new Event('session-expired'));
+}
+
+const exclusive = fn => globalThis.navigator?.locks
+  ? navigator.locks.request('mcc-session', fn) : fn();
+
+function signIn(path, body) {
+  return exclusive(async () => accept(await handleResponse(await send(AUTH + path, {
+    method: 'POST', credentials: 'include', redirect: 'error',
+    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  }))));
+}
+
+async function sessionPost(path, token) {
+  const options = { credentials: 'include', cache: 'no-store', redirect: 'error' };
+  const { csrf } = await handleResponse(await send(AUTH + '/csrf', options));
+  return handleResponse(await send(AUTH + path, {
+    ...options, method: 'POST', body: '{}',
+    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf,
+      ...(token && { Authorization: 'Bearer ' + token }) },
+  }));
+}
+
+function restore() {
+  if (pending) return pending;
+  const id = localStorage.getItem(marker);
+  pending = exclusive(async () => {
+    try {
+      if (!id || localStorage.getItem(marker) !== id) throw new Error('Session changed. Reload this page.');
+      const data = await sessionPost('/refresh');
+      if (data.sessionId !== id || !data.token || !data.user?.id || !(data.expiresIn > 0)) {
+        throw Object.assign(new Error('Please sign in again.'), { status: 401 });
+      }
+      return accept(data);
+    } catch (error) {
+      if (error.status === 401) clear(id);
+      throw error;
+    }
+  }).finally(() => { pending = null; });
+  return pending;
+}
+
+async function logout(all = false) {
+  const id = localStorage.getItem(marker);
+  if (all && (!access || access.until <= Date.now() + 15000)) await restore();
+  return exclusive(async () => {
+    if (id !== localStorage.getItem(marker)) return;
+    try {
+      await sessionPost(all ? '/logout-all' : '/logout', all ? access.token : null);
+    } catch (error) {
+      if (error.status !== 401 || all) throw error;
+    }
+    clear(id);
+  });
+}
+
+// Refresh before sending. Never automatically replay a checkout or other write.
+async function request(url, options) {
+  if (!options?.headers?.Authorization) return send(url, options);
+  const current = access;
+  if (current && current.until <= Date.now() + 15000) await restore();
+  if (current && (access?.id !== current.id || localStorage.getItem(marker) !== current.id)) {
+    throw new Error('Session changed. Reload this page.');
   }
+  const sent = access;
+  options.headers.Authorization = 'Bearer ' + (sent?.token || '');
+  const response = await send(url, options);
+  if (response.status === 401 && sent && sent === access) clear(sent.id);
   return response;
 }
 
-/** Headers for requests WITH a JSON body (POST / PATCH / PUT) */
-const authHeaders = () => ({
-  'Content-Type': 'application/json',
-  Authorization: `Bearer ${getToken()}`,
-});
-
-/** Headers for requests WITHOUT a body (GET / DELETE) */
-const noBodyAuthHeaders = () => ({
-  Authorization: `Bearer ${getToken()}`,
-});
+const authHeaders = () => ({ 'Content-Type': 'application/json', Authorization: true });
+const noBodyAuthHeaders = () => ({ Authorization: true });
 
 // ─── Unified Response Handler ────────────────────────────────────────────────
 const handleResponse = async (res, validate, invalidMessage) => {
@@ -92,21 +166,10 @@ const qs = (params = {}) => {
 // ─── API Surface ─────────────────────────────────────────────────────────────
 export const api = {
   // ── Auth ──────────────────────────────────────────────────────────────────
-  // POST /api/auth/register
-  register: (payload) =>
-    request(`${BASE_URL}/auth/register`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    }).then(handleResponse),
-
-  // POST /api/auth/login  → { success, token, user: { id, name, email, role } }
-  login: (payload) =>
-    request(`${BASE_URL}/auth/login`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    }).then(handleResponse),
+  register: payload => signIn('/register', payload),
+  login: payload => signIn('/login', payload),
+  verifyMfa: payload => signIn('/mfa', payload),
+  restore, logout,
 
   // GET /api/auth/me  (protected)
   getMe: () =>
@@ -228,7 +291,7 @@ export const api = {
   uploadImage: (formData) =>
     request(`${BASE_URL}/upload/single`, {
       method: 'POST',
-      headers: { Authorization: `Bearer ${getToken()}` }, // no Content-Type: browser sets multipart boundary
+      headers: noBodyAuthHeaders(), // no Content-Type: browser sets multipart boundary
       body: formData,
     }).then(handleResponse),
 

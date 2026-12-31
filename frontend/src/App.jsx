@@ -17,12 +17,13 @@ const C = {
 
 export default function App() {
   const [currentUser, setCurrentUser] = useState(null);
-  const [checking, setChecking] = useState(() => Boolean(localStorage.getItem('m_token')));
+  const [checking, setChecking] = useState(() => Boolean(localStorage.getItem('m_session')));
   const [unavailable, setUnavailable] = useState(false);
 
-   useEffect(() => {
+  useEffect(() => {
     let active = true;
-    const token = localStorage.getItem('m_token');
+    localStorage.removeItem('m_token');
+    const marker = localStorage.getItem('m_session');
     localStorage.removeItem('m_user'); // Retire the old cached role and profile.
     const clear = () => {
       setCurrentUser(null);
@@ -30,13 +31,13 @@ export default function App() {
       setChecking(false);
     };
     const sync = event => {
-      if (event.key === 'm_token' || event.key === null) window.location.reload();
+      if (event.key === 'm_session' || event.key === null) window.location.reload();
     };
     window.addEventListener('session-expired', clear);
     window.addEventListener('storage', sync);
-    if (token) {
-      api.getMe().then(({ user }) => {
-        if (active && token === localStorage.getItem('m_token')) setCurrentUser(user);
+    if (marker) {
+      api.restore().then(({ user }) => {
+        if (active && marker === localStorage.getItem('m_session')) setCurrentUser(user);
       }).catch(error => {
         if (active && error.status !== 401) setUnavailable(true);
       }).finally(() => { if (active) setChecking(false); });
@@ -48,10 +49,16 @@ export default function App() {
     };
   }, []);
 
-  const handleLogout = () => {
-    localStorage.removeItem('m_token');
-    setCurrentUser(null);
-    setUnavailable(false);
+  const [logoutError, setLogoutError] = useState('');
+  const handleLogout = async (all = false) => {
+    setLogoutError('');
+    try {
+      await api.logout(all);
+      setCurrentUser(null);
+      setUnavailable(false);
+    } catch {
+      setLogoutError('Sign-out was not confirmed. Please retry.');
+    }
   };
 
   if (checking || unavailable) {
@@ -59,8 +66,9 @@ export default function App() {
       <main style={{ background: '#FAF7F2', color: C.headerBg, minHeight: '100vh', padding: 48 }}>
         <p role="status">{checking ? 'Checking your session…' : 'Unable to check your session.'}</p>
         {unavailable && <>
+          {logoutError && <p role="alert">{logoutError}</p>}
           <button onClick={() => window.location.reload()}>Retry</button>
-          <button onClick={handleLogout}>Sign Out</button>
+          <button onClick={() => handleLogout()}>Sign Out</button>
         </>}
       </main>
     );
@@ -82,8 +90,10 @@ export default function App() {
         display: 'flex',
         justifyContent: 'space-between',
         alignItems: 'center',
-        padding: '0 28px',
-        height: '56px',
+        padding: '8px clamp(12px, 3vw, 28px)',
+        minHeight: '56px',
+        flexWrap: 'wrap',
+        gap: 8,
         background: C.headerBg,
         color: C.headerText,
         flexShrink: 0,
@@ -106,8 +116,8 @@ export default function App() {
         </div>
 
         {/* User Info + Logout */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
-          <div style={{ textAlign: 'right' }}>
+        <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
+          <div style={{ textAlign: 'right', maxWidth: 150, overflowWrap: 'anywhere' }}>
             <div style={{ fontSize: '13px', fontWeight: '600', color: C.headerText }}>
               {currentUser.name}
             </div>
@@ -115,8 +125,12 @@ export default function App() {
               {currentUser.role}
             </div>
           </div>
+          <button type="button" onClick={() => handleLogout(true)}
+            style={{color: C.headerText, background: 'none', border: 0, cursor: 'pointer', fontSize: 12}}>
+            Sign out everywhere
+          </button>
           <button
-            onClick={handleLogout}
+            onClick={() => handleLogout()}
             style={{
               background: C.dangerBg,
               color: '#FF6B6B',
@@ -133,6 +147,7 @@ export default function App() {
           </button>
         </div>
       </header>
+      {logoutError && <p role="alert">{logoutError}</p>}
 
       {/* ── Role-Gated View ──────────────────────────────────────────────────── */}
       <main style={{ flex: 1, minHeight: 0 }}>

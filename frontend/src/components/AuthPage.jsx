@@ -37,17 +37,31 @@ const labelStyle = {
   letterSpacing: '0.6px',
 };
 
+const action = { width: '100%', marginTop: 14, padding: 13, background: C.cta, color: '#fff',
+  border: 0, borderRadius: 10, cursor: 'pointer', fontWeight: 700 };
+
 export default function AuthPage({ onLoginSuccess }) {
   const [mode, setMode] = useState('login'); // 'login' | 'register'
   const [form, setForm] = useState({
     name: '', email: '', password: '',
     phone: '', role: 'customer', ownerPasscode: '',
   });
+  const [factor, setFactor] = useState(null);
+  const [code, setCode] = useState('');
+  const [passcodeRequired, setPasscodeRequired] = useState(false);
   const [error, setError]   = useState('');
   const [loading, setLoading] = useState(false);
 
   const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }));
-  const switchMode = (m) => { setMode(m); setError(''); };
+  const switchMode = m => {
+    if (loading) return;
+    setMode(m);
+    setError('');
+    setFactor(null);
+    setCode('');
+    setPasscodeRequired(false);
+    setForm(f => ({ ...f, password: '', ownerPasscode: '' }));
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -55,7 +69,10 @@ export default function AuthPage({ onLoginSuccess }) {
     setLoading(true);
     try {
       let res;
-      if (mode === 'register') {
+      if (factor) {
+        setCode('');
+        res = await api.verifyMfa({ challengeId: factor.challengeId, code: code.trim().toLowerCase() });
+      } else if (mode === 'register') {
         res = await api.register({
           name:  form.name,
           email: form.email,
@@ -66,13 +83,27 @@ export default function AuthPage({ onLoginSuccess }) {
           ...(form.role === 'owner' ? { ownerPasscode: form.ownerPasscode } : {}),
         });
       } else {
-        res = await api.login({ email: form.email, password: form.password });
+        res = await api.login({ email: form.email, password: form.password,
+          ...(passcodeRequired && { ownerPasscode: form.ownerPasscode }) });
       }
 
-      if (!res?.token || !res.user?.id || !['owner', 'customer'].includes(res.user.role)) {
+      if (res.needsPasscode) {
+        setPasscodeRequired(true);
+        return;
+      }
+      if (res.challengeId) {
+        setForm(f => ({ ...f, password: '', ownerPasscode: '' }));
+        setFactor(res);
+        return;
+      }
+      if (!res?.sessionId || !res.token || !res.user?.id || !['owner', 'customer'].includes(res.user.role)) {
         throw new Error('Unable to start your session.');
       }
-      localStorage.setItem('m_token', res.token);
+      if (res.recoveryCodes) {
+        setFactor({ recoveryCodes: res.recoveryCodes, user: res.user });
+        setCode('');
+        return;
+      }
       onLoginSuccess(res.user);
     } catch (err) {
       setError(err.message);
@@ -117,6 +148,31 @@ export default function AuthPage({ onLoginSuccess }) {
           boxShadow: '0 24px 64px rgba(0,0,0,0.45)',
         }}>
 
+          {factor?.recoveryCodes ? (
+            <section style={{ color: C.dark }}>
+              <h2>Save your recovery codes</h2>
+              <p>Keep these in a private password manager. Each works once. They will only appear here once.</p>
+              {factor.recoveryCodes.map(value => <code key={value} style={{ display: 'block', overflowWrap: 'anywhere', lineHeight: 2 }}>{value}</code>)}
+              <button style={action} onClick={() => onLoginSuccess(factor.user)}>I’ve saved my codes</button>
+            </section>
+          ) : factor ? (
+            <form onSubmit={handleSubmit} style={{ color: C.dark }}>
+              <h2>{factor.setupKey ? 'Set up owner verification' : 'Verify owner sign-in'}</h2>
+              {factor.setupKey ? <>
+                <p>Add a time-based account for M Chocolates in your authenticator app. Enter this setup key privately.</p>
+                <code style={{ display: 'block', overflowWrap: 'anywhere', padding: 10, background: '#EDE5DC' }}>{factor.setupKey}</code>
+              </> : <p>Use your authenticator or one unused recovery code.</p>}
+              <p>Complete verification within five minutes.</p>
+              <label style={labelStyle}>Verification code
+                <input autoFocus autoComplete="one-time-code" value={code} required maxLength={32}
+                  style={inputStyle} onChange={e => setCode(e.target.value)} />
+              </label>
+              {error && <p role="alert" style={{ color: C.error }}>{error}</p>}
+              <button type="submit" disabled={loading} style={action}>{loading ? 'Verifying…' : 'Verify'}</button>
+              <button type="button" disabled={loading} onClick={() => switchMode('login')}
+                style={{ ...action, background: C.dark }}>Back to sign in</button>
+            </form>
+          ) : <>
           {/* Mode Toggle Pill */}
           <div style={{
             display: 'flex',
@@ -220,7 +276,11 @@ export default function AuthPage({ onLoginSuccess }) {
               </>
             )}
 
-
+            {passcodeRequired && <label style={labelStyle}>Owner setup passcode
+              <input type="password" autoComplete="off" required style={inputStyle}
+                value={form.ownerPasscode} onChange={set('ownerPasscode')} />
+              <span style={{textTransform: 'none'}}>Required once to enroll your authenticator.</span>
+            </label>}
             {/* CTA */}
             <button
               type="submit"
@@ -258,6 +318,7 @@ export default function AuthPage({ onLoginSuccess }) {
               {mode === 'login' ? 'Register here' : 'Sign in instead'}
             </button>
           </p>
+          </>}
         </div>
 
         {/* Footer tagline */}
