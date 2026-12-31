@@ -38,7 +38,27 @@ test('browser sessions and owner verification on a disposable replica set', asyn
   const buyer = await call('register', { body: { ...login, name: 'Buyer' } }, 201);
   const proof = async cookie => ({ cookie, csrf: (await call('csrf', { cookie })).csrf, body: {} });
 
-  await t.test('host-only cookie, CORS preflight, CSRF and atomic single-use rotation', async () => {
+  await t.test('only the storefront can preflight credentialed session requests', async () => {
+    const headers = {
+      'Access-Control-Request-Method': 'POST',
+      'Access-Control-Request-Headers': 'content-type,x-csrf-token',
+    };
+    const preflight = await call('refresh', { method: 'OPTIONS', headers }, 204);
+    assert.match(preflight.headers.get('access-control-allow-headers'), /x-csrf-token/i);
+    assert.equal(preflight.headers.get('access-control-allow-origin'), origin);
+    assert.equal(preflight.headers.get('access-control-allow-credentials'), 'true');
+    assert.match(preflight.headers.get('vary'), /\borigin\b/i);
+    for (const from of ['null', origin + '.invalid', 'http://shop.example.test']) {
+      const denied = await call('refresh', { method: 'OPTIONS', headers, from }, 403);
+      assert.equal(denied.headers.has('access-control-allow-origin'), false);
+      assert.equal(denied.headers.has('access-control-allow-credentials'), false);
+      const blocked = await call('csrf', { cookie: buyer.cookie, from }, 403);
+      assert.equal(blocked.csrf, undefined);
+    }
+    await call('csrf', {}, 401);
+  });
+
+  await t.test('host-only cookie, CSRF and atomic single-use rotation', async () => {
     const header = buyer.headers.get('set-cookie');
     assert.match(header, /^__Host-mcc_refresh=/);
     for (const flag of ['HttpOnly', 'Secure', 'SameSite=Strict', 'Path=/']) assert.ok(header.includes(flag));
@@ -46,12 +66,6 @@ test('browser sessions and owner verification on a disposable replica set', asyn
     assert.equal(buyer.expiresIn, 900);
     const stored = await Session.collection.findOne({});
     assert.ok(stored.refreshHash && !JSON.stringify(stored).includes(buyer.cookie.split('=')[1]));
-    const preflight = await call('refresh', { method: 'OPTIONS', headers: {
-      'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Headers': 'x-csrf-token',
-    } }, 204);
-    assert.match(preflight.headers.get('access-control-allow-headers'), /x-csrf-token/i);
-    assert.equal(preflight.headers.get('access-control-allow-origin'), origin);
-    assert.equal(preflight.headers.get('access-control-allow-credentials'), 'true');
     await call('me', { cookie: buyer.cookie }, 401);
     const request = await proof(buyer.cookie);
     await call('refresh', { ...request, from: 'https://untrusted.example' }, 403);
@@ -74,6 +88,16 @@ test('browser sessions and owner verification on a disposable replica set', asyn
     const first = await call('login', { body: login });
     const second = await call('login', { body: login });
     const request = await proof(first.cookie);
+    const other = await proof(second.cookie);
+    for (const path of ['refresh', 'logout', 'logout-all']) {
+      const input = { ...request, token: first.token };
+      await call(path, { ...input, csrf: other.csrf }, 403);
+      await call(path, { ...input, csrf: '' }, 403);
+      await call(path, { ...input, from: '' }, 403);
+    }
+    // Rejected requests must leave both devices signed in.
+    await call('me', first);
+    await call('me', second);
     await call('logout-all', { ...request, token: second.token }, 401);
     await call('logout-all', { ...request, token: first.token }, 204);
     await call('me', second, 401);
@@ -104,6 +128,16 @@ test('browser sessions and owner verification on a disposable replica set', asyn
   assert.equal(passcode.needsPasscode, true);
   assert.equal(passcode.setupKey, undefined);
   const enrollment = await call('login', { body: { ...credentials, ownerPasscode: process.env.OWNER_REGISTER_SECRET } });
+  await t.test('pending enrollment protects the setup key, challenge and credentials in MongoDB', async () => {
+    const raw = await User.collection.findOne({ role: 'owner' });
+    assert.ok(raw.challenge.pending && raw.challenge.hash);
+    assert.match(raw.password, /^\$2[aby]\$/);
+    const stored = JSON.stringify(raw);
+    for (const value of [credentials.password, enrollment.challengeId, enrollment.setupKey,
+      process.env.MFA_ENCRYPTION_KEY, process.env.OWNER_REGISTER_SECRET]) {
+      assert.ok(!stored.includes(value), 'Enrollment data stored in plaintext');
+    }
+  });
   const totp = new TOTP({ secret: enrollment.setupKey });
   const code = totp.generate();
   await verify(setup, code, 401);
@@ -116,7 +150,8 @@ test('browser sessions and owner verification on a disposable replica set', asyn
   await t.test('encrypted authenticator, replay prevention, single-use recovery and idle expiry', async () => {
     const raw = await User.collection.findOne({ role: 'owner' });
     assert.ok(raw.mfaSecret && !JSON.stringify(raw).includes(enrollment.setupKey));
-    assert.ok(raw.recoveryHashes.length === 8 && !JSON.stringify(raw).includes(owner.recoveryCodes[0]));
+    assert.equal(raw.recoveryHashes.length, 8);
+    assert.ok(owner.recoveryCodes.every(value => !JSON.stringify(raw).includes(value)));
     assert.ok(!raw.challenge);
     const step = await begin();
     assert.equal(step.token, undefined);
