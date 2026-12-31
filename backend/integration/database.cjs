@@ -64,3 +64,32 @@ test('a stalled readiness command is cancelled before the five-second HTTP deadl
   stalled.mock.restore();
   assert.equal(await databaseReady(), true);
 });
+
+test('a burst queues behind the bounded pool and releases every checkout', async t => {
+  await testDatabase(t);
+  const { databaseStatus } = require('../config/database');
+  const client = mongoose.connection.getClient();
+  const { pool, ready } = await databaseStatus();
+  assert.equal(ready, true);
+  assert.deepEqual(pool, { minPoolSize: 2, maxPoolSize: 10, waitQueueTimeoutMS: 5000 });
+  assert.equal(client.options.writeConcern.w, 'majority');
+  assert.equal(client.options.retryWrites, true);
+  assert.equal(client.options.retryReads, true);
+  let active = 0, peak = 0, failed = 0;
+  const events = {
+    connectionCheckedOut() { peak = Math.max(peak, ++active); },
+    connectionCheckedIn() { --active; },
+    connectionCheckOutFailed() { ++failed; },
+  };
+  for (const [event, listener] of Object.entries(events)) client.on(event, listener);
+  try {
+    const reads = await Promise.all(Array.from({ length: 50 }, () => mongoose.connection.db.command({ ping: 1 })));
+    assert.ok(reads.every(row => row.ok === 1));
+    assert.ok(peak > 0 && peak <= pool.maxPoolSize);
+    assert.equal(active, 0);
+    assert.equal(failed, 0);
+    t.diagnostic('50 concurrent pings, peak checked-out connections ' + peak);
+  } finally {
+    for (const [event, listener] of Object.entries(events)) client.off(event, listener);
+  }
+});

@@ -146,3 +146,42 @@ test('catalog CRUD protects hidden products, reserved variants and stock', async
   assert.deepEqual((await update(removeReserved)).variants.map(v => v.variantId), [second.variantId]);
   assert.equal((await Order.findById(order._id)).items[0].variantId, first.variantId);
 });
+
+test('catalog validators track price, stock, visibility and filtered results', async t => {
+  await testDatabase(t);
+  const Product = require('../models/Product');
+  const product = await Product.create(require('../data/catalog.json')[0]);
+  const server = require('../app').listen(0, '127.0.0.1');
+  t.after(() => server.close());
+  await once(server, 'listening');
+  const url = 'http://127.0.0.1:' + server.address().port + '/api/products?category=' + product.category;
+  let tag;
+  async function read(status) {
+    const response = await fetch(url, { cache: 'force-cache', headers: tag ? { 'If-None-Match': tag } : {} });
+    assert.equal(response.status, status);
+    assert.match(response.headers.get('cache-control'), /must-revalidate/);
+    const next = response.headers.get('etag');
+    assert.ok(next);
+    if (status === 304) {
+      assert.equal(next, tag);
+      assert.equal(await response.text(), '');
+      return;
+    }
+    assert.notEqual(next, tag);
+    tag = next;
+    return (await response.json()).data;
+  }
+  const [initial] = await read(200);
+  await read(304);
+  const price = initial.variants[0].price + 1;
+  await Product.updateOne({ _id: product._id }, { $set: { 'variants.0.price': price } });
+  assert.equal((await read(200))[0].variants[0].price, price);
+  const stock = initial.variants[0].stock + 1;
+  await Product.updateOne({ _id: product._id }, { $set: { 'variants.0.stock': stock } });
+  assert.equal((await read(200))[0].variants[0].stock, stock);
+  await Product.updateOne({ _id: product._id }, { $set: { isAvailable: false } });
+  assert.deepEqual(await read(200), []);
+  await Product.updateOne({ _id: product._id }, { $set: { isAvailable: true } });
+  assert.equal((await read(200))[0]._id, initial._id);
+  await read(304);
+});

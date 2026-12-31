@@ -151,6 +151,17 @@ function checkDeployment(env, options) {
     if (/^rzp_live_/i.test(env.RAZORPAY_KEY_ID || '')) fail('PAYMENT_MODE_MISMATCH');
     return;
   }
+  checkAtlasTarget(env, options);
+  const staging = env.STORE_ENV === 'staging';
+  if (env.RAZORPAY_KEY_ID || env.RAZORPAY_KEY_SECRET || env.RAZORPAY_WEBHOOK_SECRET) {
+    if (!razorpayConfig(env) || !webhookSecret(env)) fail('INCOMPLETE_PAYMENT_SETTINGS');
+    if (!(staging ? /^rzp_test_[a-zA-Z0-9]+$/ : /^rzp_live_[a-zA-Z0-9]+$/).test(env.RAZORPAY_KEY_ID)) {
+      fail('PAYMENT_MODE_MISMATCH');
+    }
+  }
+}
+
+function checkAtlasTarget(env, options) {
   if (!['staging', 'production'].includes(env.STORE_ENV)) fail('INVALID_STORE_ENV');
   const staging = env.STORE_ENV === 'staging';
   const name = options.dbName;
@@ -161,12 +172,6 @@ function checkDeployment(env, options) {
       !options.tls || options.rejectUnauthorized === false || options.checkServerIdentity ||
       options.tlsInsecure) fail('REQUIRE_SECURE_ATLAS');
   if (env.NODE_TLS_REJECT_UNAUTHORIZED === '0') fail('INSECURE_TLS');
-  if (env.RAZORPAY_KEY_ID || env.RAZORPAY_KEY_SECRET || env.RAZORPAY_WEBHOOK_SECRET) {
-    if (!razorpayConfig(env) || !webhookSecret(env)) fail('INCOMPLETE_PAYMENT_SETTINGS');
-    if (!(staging ? /^rzp_test_[a-zA-Z0-9]+$/ : /^rzp_live_[a-zA-Z0-9]+$/).test(env.RAZORPAY_KEY_ID)) {
-      fail('PAYMENT_MODE_MISMATCH');
-    }
-  }
 }
 
 function serverConfig(env = process.env) {
@@ -212,6 +217,6 @@ if (require.main === module) {
 }
 
 module.exports = {
-  ConfigurationError, loadEnvironment, checkEnvironment, serverConfig, httpConfig, databaseUri, jwtSecret, ownerSecret,
+  ConfigurationError, checkAtlasTarget, loadEnvironment, checkEnvironment, serverConfig, httpConfig, databaseUri, jwtSecret, ownerSecret,
   razorpayConfig, webhookSecret, cloudinaryConfig, mailConfig,
 };

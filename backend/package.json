@@ -8,6 +8,11 @@
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server.js",
+    "db:check": "node maintenance/cli.js check",
+    "db:backup": "node maintenance/cli.js backup",
+    "db:verify": "node maintenance/cli.js verify",
+    "db:restore": "node maintenance/cli.js restore",
+    "db:migrate": "node maintenance/cli.js migrate",
     "data:seed": "node seeder.js",
     "test": "node --require ./test-support/environment.cjs --test-timeout=60000 --test \"test/*.test.js\"",
     "test:integration": "node --require ./test-support/environment.cjs --test-timeout=60000 --test \"integration/*.cjs\"",
