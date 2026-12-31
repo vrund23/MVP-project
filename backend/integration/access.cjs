@@ -4,7 +4,6 @@ const assert = require('node:assert/strict');
 const { testDatabase } = require('../test-support/database');
 const { test } = require('node:test');
 const { once } = require('node:events');
-const { setImmediate: nextTurn } = require('node:timers/promises');
 const { randomBytes, createHmac } = require('node:crypto');
 const secret = () => randomBytes(32).toString('hex');
 
@@ -15,12 +14,15 @@ test('authorization and atomic order changes with local MongoDB', async t => {
     JWT_SECRET: secret(), OWNER_REGISTER_SECRET: secret(),
     RAZORPAY_KEY_ID: 'fixture', RAZORPAY_KEY_SECRET: secret(),
   });
+  Object.assign(process.env, { EMAIL_USER: 'sender@example.test', EMAIL_PASS: 'fixture' });
+  const { runBatch } = require('../services/jobWorker');
+  await require('../models/Job').init();
   const User = require('../models/User');
   const Product = require('../models/Product');
   const Order = require('../models/Order');
   const emails = require('../services/emailService');
-  for (const action of Object.keys(emails)) t.mock.method(emails, action, async () => {});
-  const alerts = t.mock.method(require('../services/notificationService'), 'dispatchOrderConfirmationAlerts', () => {});
+  for (const action of Object.keys(emails)) t.mock.method(emails, action, async () => true);
+  const receipts = () => require('../models/Job').countDocuments({ action: 'receipt' });
   const gateway = t.mock.method(require('../config/razorpay').orders, 'create', async options =>
     ({ ...options, id: 'order_' + randomBytes(8).toString('hex') }));
   await Promise.all([User.init(), Product.init(), Order.init()]);
@@ -112,7 +114,7 @@ test('authorization and atomic order changes with local MongoDB', async t => {
   await verify({ ...payment, razorpay_signature: '0'.repeat(64) }, buyer, 400);
   assert.equal(lookup.mock.callCount(), 0);
   await verify(payment, buyer, 409);
-  assert.equal(alerts.mock.callCount(), 0);
+  assert.equal(await receipts(), 0);
   captured = true;
   assert.equal((await Order.findById(a)).payment.status, 'pending');
   assert.equal((await Order.findById(b)).payment.status, 'pending');
@@ -123,17 +125,19 @@ test('authorization and atomic order changes with local MongoDB', async t => {
   const lookups = lookup.mock.callCount();
   await verify(payment, buyer);
   assert.equal(lookup.mock.callCount(), lookups);
-  assert.equal(alerts.mock.callCount(), 1);
+  assert.equal(await receipts(), 1);
 
   await status(a, { orderStatus: 'cancelled' }, 400);
   await status(a, { orderStatus: 'in_kitchen' });
+  await runBatch();
   await cancel(a, owner, 400);
   await status(a, { orderStatus: 'confirmed' }, 400);
   await status(a, { orderStatus: 'out_for_delivery' }, 400);
   await status(a, { orderStatus: 'ready_for_pickup' });
+  await runBatch();
   await cancel(a, buyer, 400);
   await status(a, { orderStatus: 'delivered' });
-  await nextTurn();
+  await runBatch();
   const statusEmails = emails.sendStatusUpdateEmail.mock;
   const cancellationEmails = emails.sendCancellationEmail.mock;
   assert.deepEqual(statusEmails.calls.map(call => call.arguments[1].orderStatus),
@@ -146,7 +150,7 @@ test('authorization and atomic order changes with local MongoDB', async t => {
   assert.ok(results.every(r => [200, 400, 409].includes(r.status)));
   await cancel(b, owner, 400);
   assert.equal(await readStock(), before + 1);
-  await nextTurn();
+  await runBatch();
   assert.equal(cancellationEmails.callCount(), 1);
   assert.equal(cancellationEmails.calls[0].arguments[0], buyer.user.email);
   assert.equal(cancellationEmails.calls[0].arguments[1].orderStatus, 'cancelled');
@@ -160,7 +164,7 @@ test('authorization and atomic order changes with local MongoDB', async t => {
   assert.equal(confirmed.data.customer.password, undefined);
   const paymentEdit = await status(cod, { paymentStatus: 'paid' });
   assert.equal(paymentEdit.data.payment.status, 'paid');
-  await nextTurn();
+  await runBatch();
   assert.equal(statusEmails.callCount(), 4, 'a payment edit must not repeat a kitchen update');
   assert.equal(statusEmails.calls.at(-1).arguments[1].orderStatus, 'confirmed');
   await status(cod, { orderStatus: 'in_kitchen' });
@@ -175,7 +179,7 @@ test('authorization and atomic order changes with local MongoDB', async t => {
   await cancel(incomplete, owner, 500);
   assert.equal(await readStock(), previousStock);
   assert.equal((await Order.findById(incomplete)).orderStatus, 'placed');
-  await nextTurn();
+  await runBatch();
   assert.equal(cancellationEmails.callCount(), 1, 'a rolled back cancellation must not send a notice');
   // Test edits between pricing and the first write. The other variant still has
   // stock, so checking two independent array paths would be insufficient.
@@ -185,7 +189,7 @@ test('authorization and atomic order changes with local MongoDB', async t => {
     fulfillment: { method: 'pickup', timeSlot: 'morning_10_13', deliveryDate: '2099-06-15' },
   };
   const orderCount = await Order.countDocuments();
-  const notices = alerts.mock.callCount();
+  const notices = await receipts();
   const transaction = Order.db.transaction.bind(Order.db);
   // A same-priced size change also invalidates the order snapshot. No earlier
   // deduction or receipt may survive a conflict on the second line.
@@ -199,7 +203,7 @@ test('authorization and atomic order changes with local MongoDB', async t => {
     edit.mock.restore();
     assert.equal(await readStock(), previousStock);
     assert.equal(await Order.countDocuments(), orderCount);
-    assert.equal(alerts.mock.callCount(), notices);
+    assert.equal(await receipts(), notices);
   }
   assert.equal((await Product.findById(product.id)).variants[1].stock, 0);
 
@@ -211,7 +215,7 @@ test('authorization and atomic order changes with local MongoDB', async t => {
   assert.equal(await readStock(), previousStock - 1);
   assert.equal((await Product.findById(product.id)).variants[1].stock, 0);
   assert.equal(await Order.countDocuments(), orderCount + 1);
-  assert.equal(alerts.mock.callCount(), notices + 1);
+  assert.equal(await receipts(), notices + 1);
 
   await User.updateOne({ _id: owner.user.id }, { role: 'customer' });
   await request('/orders', owner.token, undefined, 401);

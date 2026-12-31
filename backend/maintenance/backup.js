@@ -9,7 +9,7 @@ const { mongo: { BSON } } = require('mongoose');
 // truncating orders or exhausting memory on the API host.
 const limit = 64 * 1024 * 1024;
 const format = Buffer.from('MCC1');
-const persistent = name => !name.startsWith('system.') && name !== 'sessions';
+const persistent = name => !name.startsWith('system.') && !['sessions', 'jobs'].includes(name);
 const transaction = { readConcern: { level: 'snapshot' }, writeConcern: { w: 'majority' } };
 
 function backupKey(env) {

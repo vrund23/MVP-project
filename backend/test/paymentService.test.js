@@ -77,6 +77,8 @@ test('signed callbacks require matching, fully captured payments before writes o
 
 test('overlapping signed callbacks accept only an identical transaction and notify once', async t => {
   t.mock.method(require('../config/razorpay').payments, 'fetch', async id => ({ ...captured, id }));
+  const session = {};
+  t.mock.method(Order.db, 'transaction', async work => work(session));
   let paid;
   t.mock.method(Order, 'findById', async () => pending);
   const update = t.mock.method(Order, 'findOneAndUpdate', async (filter, changes) => {
@@ -105,7 +107,7 @@ test('overlapping signed callbacks accept only an identical transaction and noti
   assert.ok(results.every(result => result.order === paid));
   await assert.rejects(payments.verifyPayment(buyer, signed('pay_other')), { name: 'ServiceError', status: 409 });
   assert.equal(alerts.mock.callCount(), 1);
-  assert.deepEqual(alerts.mock.calls[0].arguments, [null, paid]);
+  assert.deepEqual(alerts.mock.calls[0].arguments, [session, paid]);
 });
 
 test('the configured gateway transport has a finite request timeout', () => {

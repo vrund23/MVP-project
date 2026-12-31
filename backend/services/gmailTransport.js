@@ -8,7 +8,7 @@ async function post(url, options) {
   });
   if (!response.ok) {
     await response.body?.cancel();
-    throw new Error('Gmail request failed');
+    throw Object.assign(new Error('Gmail request failed'), { rejected: response.status < 500 });
   }
   return response.json();
 }
@@ -39,11 +39,15 @@ module.exports = function gmailTransport(credentials) {
         await pending;
       }
       // Never retry an ambiguous message submission or fall back to another provider.
-      const result = await post('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', {
-        headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ raw: bytes.toString('base64url') }),
-      });
-      if (!result?.id || typeof result.id !== 'string') throw new Error('Missing Gmail acknowledgement');
+      try {
+        const result = await post('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', {
+          headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ raw: bytes.toString('base64url') }),
+        });
+        if (!result?.id || typeof result.id !== 'string') throw new Error('Missing Gmail acknowledgement');
+      } catch (error) {
+        throw Object.assign(new Error('Gmail request failed'), { uncertain: !error?.rejected });
+      }
     },
   };
 };

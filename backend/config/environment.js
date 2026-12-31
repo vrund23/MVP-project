@@ -176,6 +176,7 @@ function checkAtlasTarget(env, options) {
 
 function serverConfig(env = process.env) {
   const http = httpConfig(env);
+  if (!['internal', 'external'].includes(env.JOB_WORKER ?? 'internal')) fail('INVALID_JOB_WORKER');
   const logLevel = env.LOG_LEVEL ?? 'info';
   if (!['info', 'warn', 'error'].includes(logLevel)) fail('INVALID_LOG_LEVEL');
   jwtSecret(env);

@@ -14,10 +14,9 @@ test('resource locations, partial updates, cancellation aliases and buyer histor
   const User = require('../models/User');
   const Product = require('../models/Product');
   const Order = require('../models/Order');
-  const emails = require('../services/emailService');
   const notices = require('../services/notificationService');
-  for (const service of [emails, notices]) {
-    for (const action of Object.keys(service)) t.mock.method(service, action, async () => {});
+  for (const action of ['dispatchOrderConfirmationAlerts', 'dispatchStatusUpdate', 'dispatchCancellation']) {
+    t.mock.method(notices, action, async () => {});
   }
   await Promise.all([User.init(), Product.init(), Order.init()]);
   const server = require('../app').listen(0, '127.0.0.1');

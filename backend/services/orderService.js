@@ -232,9 +232,10 @@ async function placeOrder(customer, checkout, identity) {
     // Recheck after waiting for stock writes, including transaction retries.
     checkLeadTime();
     await order.save({ session });
+    if (paymentMethod === "cod") await notifications.dispatchOrderConfirmationAlerts(session, order);
+    else await notifications.dispatchPendingPayment(session, order);
   });
 
-  if (paymentMethod === "cod") notifications.dispatchOrderConfirmationAlerts(customer.email, order);
   return { order, replayed: false };
 }
 
@@ -277,19 +278,22 @@ async function updateOrderStatus(id, actor, { orderStatus, paymentStatus }) {
   if (paymentStatus) changes["payment.status"] = paymentStatus;
 
   const customer = await buyerDetails(order.customer);
-  const updated = await Order.findOneAndUpdate(
-    {
-      _id: order._id, customer: order.customer, orderStatus: order.orderStatus,
-      "payment.status": order.payment.status, "payment.method": order.payment.method,
-    },
-    { $set: changes },
-    { returnDocument: "after", runValidators: true },
-  );
+  const updated = await Order.db.transaction(async session => {
+    const changed = await Order.findOneAndUpdate(
+      {
+        _id: order._id, customer: order.customer, orderStatus: order.orderStatus,
+        "payment.status": order.payment.status, "payment.method": order.payment.method,
+      },
+      { $set: changes },
+      { session, returnDocument: "after", runValidators: true },
+    );
+    if (changed && orderStatus) await notifications.dispatchStatusUpdate(session, changed);
+    return changed;
+  });
   if (!updated) {
     throw new ServiceError(409, "Order changed. Please refresh.");
   }
 
-  if (orderStatus) notifications.dispatchStatusUpdate(customer?.email, updated);
   return { ...updated.toObject(), customer };
 }
 
@@ -332,13 +336,13 @@ async function cancelOrder(id, actor, reason) {
       );
       if (result.modifiedCount !== 1) throw new Error("Unable to restore inventory");
     }
+    await notifications.dispatchCancellation(session, cancelled);
     return cancelled;
   });
   if (!updated) {
     throw new ServiceError(409, "Order changed. Please refresh.");
   }
 
-  notifications.dispatchCancellation(customer?.email, updated);
   return actor.role === "owner" ? { ...updated.toObject(), customer } : updated;
 }
 

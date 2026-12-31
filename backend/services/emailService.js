@@ -1,30 +1,45 @@
 // services/emailService.js
 const nodemailer = require('nodemailer');
 const logger = require('../logger');
-const { requestLogFields } = require('../middleware/requestContext');
+const { requestLogFields, getRequestContext } = require('../middleware/requestContext');
 
 const mail = require('../config/environment').mailConfig();
 const transporter = mail?.gmail
   ? require('./gmailTransport')(mail.gmail)
-  : mail?.transport && nodemailer.createTransport(mail.transport);
+  : mail?.transport && nodemailer.createTransport({
+    ...mail.transport, connectionTimeout: 10000, greetingTimeout: 10000, socketTimeout: 20000,
+  });
 
 async function sendMail({ from, to, subject, html }) {
-  if (transporter) return transporter.sendMail({ from, to, subject, html });
-
-  // Do not forward credentials across redirects or retry an uncertain delivery.
-  const response = await fetch('https://api.resend.com/emails', {
-    method: 'POST',
-    headers: { Authorization: 'Bearer ' + mail.resendKey, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ from, to: [to], subject, html }),
-    signal: AbortSignal.timeout(10000),
-    redirect: 'error',
-  });
-  if (!response.ok) {
-    await response.body?.cancel();
-    throw new Error('Email rejected');
+  if (mail.gmail) return transporter.sendMail({ from, to, subject, html });
+  const jobId = getRequestContext()?.jobId;
+  try {
+    if (transporter) return await transporter.sendMail({ from, to, subject, html });
+    const response = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + mail.resendKey, 'Content-Type': 'application/json',
+        ...(jobId && { 'Idempotency-Key': jobId }) },
+      body: JSON.stringify({ from, to: [to], subject, html }),
+      signal: AbortSignal.timeout(10000),
+      redirect: 'error',
+    });
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw Object.assign(new Error('Email rejected'), { rejected: response.status < 500 });
+    }
+    const result = await response.json();
+    if (typeof result?.id !== 'string' || !result.id.trim()) throw new Error('Missing acknowledgement');
+  } catch (error) {
+    // A lost acknowledgement may mean the email was already accepted.
+    const rejected = error?.rejected === true || error?.responseCode >= 400 ||
+      ['CONN', 'AUTH', 'EHLO', 'RCPT TO', 'MAIL FROM'].includes(error?.command);
+    throw Object.assign(new Error('Mail submission failed'), { uncertain: !rejected });
   }
-  const result = await response.json();
-  if (typeof result?.id !== 'string' || !result.id.trim()) throw new Error('Missing email acknowledgement');
+}
+
+function failed(error) {
+  if (error?.uncertain && getRequestContext()?.jobId) throw error;
+  return false;
 }
 
 // Escape at the HTML boundary so the stored notes and catalog values stay intact.
@@ -176,9 +191,9 @@ exports.sendCustomerOrderReceipt = async (customerEmail, order) => {
     await sendMail(mailOptions);
     logger.info('Customer receipt sent', requestLogFields());
     return true;
-  } catch {
+  } catch (error) {
     logger.error('Customer receipt failed', requestLogFields());
-    return false;
+    return failed(error);
   }
 };
 
@@ -196,9 +211,9 @@ exports.sendKitchenOrderAlert = async (order) => {
     await sendMail(mailOptions);
     logger.info('Kitchen ticket sent', requestLogFields());
     return true;
-  } catch {
+  } catch (error) {
     logger.error('Kitchen alert failed', requestLogFields());
-    return false;
+    return failed(error);
   }
 };
 
@@ -233,8 +248,10 @@ exports.sendStatusUpdateEmail = async (customerEmail, order) => {
 
     await sendMail(mailOptions);
     logger.info('Status email sent', requestLogFields());
-  } catch {
+    return true;
+  } catch (error) {
     logger.error('Status email dispatch failed', requestLogFields());
+    return failed(error);
   }
 };
 
@@ -258,7 +275,32 @@ exports.sendCancellationEmail = async (customerEmail, order) => {
 
     await sendMail(mailOptions);
     logger.info('Cancellation email sent', requestLogFields());
-  } catch {
+    return true;
+  } catch (error) {
     logger.error('Cancellation email dispatch failed', requestLogFields());
+    return failed(error);
+  }
+};
+
+// Short operational notices never contain buyer addresses or dietary notes.
+exports.sendOwnerNotice = async (order, action, lines = []) => {
+  if (!mail) return false;
+  const subjects = {
+    stock: 'Low stock',
+    reminder: 'Upcoming fulfillment',
+    review: 'Online payment pending — review before releasing stock',
+  };
+  const subject = subjects[action] + ' #' + String(order._id).slice(-8).toUpperCase();
+  const slot = order.fulfillment.timeSlot.replace(/_/g, ' ');
+  try {
+    await sendMail({
+      from: mail.from, to: mail.kitchen, subject,
+      html: '<h3>' + htmlText(subject) + '</h3><p>' + htmlText(fulfillmentDate(order) + ' · ' + slot) +
+        '</p>' + lines.map(line => '<p>' + htmlText(line) + '</p>').join('') +
+        '<p>Check the latest details on the owner dashboard.</p>',
+    });
+    return true;
+  } catch (error) {
+    return failed(error);
   }
 };

@@ -58,4 +58,9 @@ function requestContext(req, res, next) {
   storage.run(context, next);
 }
 
-module.exports = { requestContext, getRequestContext, requestLogFields };
+// Restore only the server-generated correlation fields, never actor credentials.
+function runJobContext({ _id, requestId, method, role }, task) {
+  return storage.run({ jobId: String(_id), requestId, method, actor: { role }, startedAt: performance.now() }, task);
+}
+
+module.exports = { requestContext, getRequestContext, requestLogFields, runJobContext };

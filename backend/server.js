@@ -14,10 +14,13 @@ async function start() {
   const User = require("./models/User");
   const Product = require("./models/Product");
   const Order = require("./models/Order");
-  await Promise.all([require("./models/Session").init(), User.init(), Product.init(), Order.init()]);
+  await Promise.all([require("./models/Job").init(), require("./models/Session").init(), User.init(), Product.init(), Order.init()]);
 
   const server = require("./app").listen(port);
   await once(server, "listening");
+  const stopWorker = process.env.JOB_WORKER === "external"
+    ? async () => {}
+    : require("./services/jobWorker").startWorker();
   logger.info("Server running", { port: server.address().port });
 
   // Keep raw connection errors out of process logs.
@@ -30,7 +33,8 @@ async function start() {
   function shutdown() {
     if (!server.listening) return;
     logger.info("Server shutting down");
-    server.close(disconnect);
+    const drained = stopWorker();
+    server.close(() => drained.then(disconnect));
   }
   process.once("SIGINT", shutdown);
   process.once("SIGTERM", shutdown);

@@ -8,6 +8,9 @@
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server.js",
+    "jobs:status": "node maintenance/jobs.js status",
+    "jobs:once": "node maintenance/jobs.js once",
+    "jobs:retry": "node maintenance/jobs.js retry",
     "db:check": "node maintenance/cli.js check",
     "db:backup": "node maintenance/cli.js backup",
     "db:verify": "node maintenance/cli.js verify",

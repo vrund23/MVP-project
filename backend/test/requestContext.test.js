@@ -131,14 +131,11 @@ test('public catalog responses never cache a reference, serialization failures g
 
 test('deferred receipt and kitchen logs keep the original reference and omit provider data',
   { timeout: 5000 }, async t => {
-    const gate = Promise.withResolvers();
-    const done = Promise.withResolvers();
+    const jobs = [];
+    t.mock.method(require('../models/Job'), 'insertMany', async rows => jobs.push(...rows));
     const logs = [];
     for (const method of ['log', 'error']) t.mock.method(console, method, (...args) => logs.push(args));
-    let calls = 0;
     deliver = async mail => {
-      await gate.promise;
-      if (++calls === 2) done.resolve();
       if (mail.to === users.customer.email) throw new Error('private-marker');
       return { messageId: 'private-marker' };
     };
@@ -157,8 +154,19 @@ test('deferred receipt and kitchen logs keep the original reference and omit pro
       }),
     });
     await request('/health', 200);
-    gate.resolve();
-    await done.promise;
+    const { runJobContext } = require('../middleware/requestContext');
+    const { execute } = require('../services/jobHandlers');
+    const order = Order.prototype.save.mock.calls[0].this.toObject();
+    order.customer = String(order.customer); // The account fixture indexes buyers by hex ID.
+    t.mock.method(Order, 'findById', () => ({ lean: async () => order }));
+    const alerts = jobs.filter(job => ['ticket', 'receipt'].includes(job.action));
+    assert.equal(alerts.length, 2);
+    assert.doesNotMatch(JSON.stringify(jobs), /example.test|private-marker/);
+    for (const job of alerts) {
+      const result = runJobContext(job, () => execute(job, Date.now()));
+      if (job.action === 'receipt') await assert.rejects(result);
+      else assert.equal(await result, 'done');
+    }
     await nextTurn();
     const records = logs.map(([line]) => JSON.parse(line));
     const mail = records.filter(record => record.status === undefined);

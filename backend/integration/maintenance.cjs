@@ -42,6 +42,7 @@ test('encrypted snapshots restore BSON, indexes and business data without revivi
   const user = { _id: new mongoose.Types.ObjectId(), email: 'synthetic@example.test', role: 'owner',
     mfaSecret: 'encrypted-fixture', challenge: { pending: 'temporary' } };
   await db.collection('users').insertOne(user);
+  await db.collection('jobs').insertOne({ state: 'queued' });
   await db.collection('sessions').insertOne({ refreshHash: 'temporary' });
   await db.collection('products').insertOne({ variants: [{ stock: 3, price: 499.75 }], isAvailable: false });
   const order = { customer: user._id, createdAt: new Date(), customizations: { giftNote: 'private fixture' },
@@ -64,6 +65,7 @@ test('encrypted snapshots restore BSON, indexes and business data without revivi
   try {
     assert.deepEqual(await restored.collection('orders').findOne({}), order);
     assert.equal((await restored.collection('products').findOne({})).isAvailable, false);
+    assert.equal(await restored.collection('jobs').countDocuments(), 0);
     assert.equal(await restored.collection('sessions').countDocuments(), 0);
     const owner = await restored.collection('users').findOne({});
     assert.equal(owner.mfaSecret, user.mfaSecret);

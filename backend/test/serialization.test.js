@@ -41,6 +41,7 @@ before(async () => {
   process.env.RAZORPAY_KEY_SECRET = randomBytes(32).toString('hex');
   tokens = mockAccounts(mock);
   mock.method(notification, 'dispatchOrderConfirmationAlerts', () => {});
+  mock.method(require('../models/Job'), 'insertMany', async () => []);
   mock.method(Order.db, 'transaction', async fn => fn({}));
   mock.method(Product, 'findById', async () => product);
   stock = mock.method(Product, 'updateOne', async () => ({ modifiedCount: 1 }));

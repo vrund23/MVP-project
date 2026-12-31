@@ -55,3 +55,14 @@ test('failed refresh can recover, rejected delivery is never automatically repea
   await assert.rejects(client.sendMail(message), /Gmail request failed/);
   assert.equal(api.mock.callCount(), 3);
 });
+
+test('an ambiguous Gmail submission is held for review while a clear rejection can retry', async t => {
+  const client = transport(mailConfig(env).gmail);
+  const message = { from: env.EMAIL_USER, to: 'buyer@example.test', subject: 'Test', html: 'Fixture' };
+  const api = t.mock.method(globalThis, 'fetch', async () => { throw new Error('private-marker'); });
+  api.mock.mockImplementationOnce(async () => Response.json({ access_token: 'fixture', expires_in: 3600 }));
+  await assert.rejects(client.sendMail(message), { uncertain: true });
+  api.mock.mockImplementationOnce(async () => new Response(null, { status: 429 }));
+  await assert.rejects(client.sendMail(message), { uncertain: false });
+  assert.equal(api.mock.callCount(), 3);
+});

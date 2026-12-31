@@ -4,19 +4,21 @@ const { testDatabase } = require('../test-support/database');
 const { test } = require('node:test');
 const { once } = require('node:events');
 const { randomUUID } = require('node:crypto');
-const { setImmediate: nextTurn } = require('node:timers/promises');
 
 test('checkout retries belong to one buyer and one purchase, including concurrent requests', async t => {
   await testDatabase(t);
   Object.assign(process.env, {
     JWT_SECRET: randomUUID(), RAZORPAY_KEY_ID: 'fixture', RAZORPAY_KEY_SECRET: randomUUID(),
   });
+  Object.assign(process.env, { EMAIL_USER: 'sender@example.test', EMAIL_PASS: 'fixture' });
+  const { runBatch } = require('../services/jobWorker');
+  await require('../models/Job').init();
   const User = require('../models/User');
   const Product = require('../models/Product');
   const Order = require('../models/Order');
   await Promise.all([User.init(), Product.init(), Order.init()]);
   const email = require('../services/emailService');
-  for (const action of Object.keys(email)) t.mock.method(email, action, async () => {});
+  for (const action of Object.keys(email)) t.mock.method(email, action, async () => true);
   const gateway = t.mock.method(require('../config/razorpay').orders, 'create',
     async options => ({ ...options, id: 'order_fixture' }));
   const server = require('../app').listen(0, '127.0.0.1');
@@ -84,6 +86,8 @@ test('checkout retries belong to one buyer and one purchase, including concurren
   assert.equal(replay.data.items[0].price, product.variants[0].price);
   assert.deepEqual(replay.data.customizations, cart.customizations);
 
+  assert.equal(email.sendCustomerOrderReceipt.mock.callCount(), 0);
+  await runBatch();
   const cancel = () => request('PUT', '/orders/' + first + '/cancellation', {});
   assert.equal((await cancel()).status, 200);
   assert.equal((await cancel()).status, 400);
@@ -91,7 +95,7 @@ test('checkout retries belong to one buyer and one purchase, including concurren
   assert.equal(cancelled.status, 200);
   assert.equal(cancelled.data.orderStatus, 'cancelled');
   assert.deepEqual(await stock(), [1, 5]);
-  await nextTurn();
+  await runBatch();
   assert.equal(email.sendCustomerOrderReceipt.mock.callCount(), 1);
   assert.equal(email.sendKitchenOrderAlert.mock.callCount(), 1);
   assert.equal(email.sendCancellationEmail.mock.callCount(), 1);
@@ -121,7 +125,7 @@ test('checkout retries belong to one buyer and one purchase, including concurren
   assert.equal(gateway.mock.callCount(), 1);
   assert.deepEqual(await stock(), [2, 2]);
   assert.equal(await Order.countDocuments(), 4);
-  await nextTurn();
+  await runBatch();
   assert.equal(email.sendCustomerOrderReceipt.mock.callCount(), 3);
 
   // Different choices can also race before either request can find a winner.
@@ -131,6 +135,6 @@ test('checkout retries belong to one buyer and one purchase, including concurren
   assert.deepEqual(conflict.map(r => r.status).sort(), [201, 409]);
   assert.equal(await Order.countDocuments(), 5);
   assert.deepEqual(await stock(), [1, 1]);
-  await nextTurn();
+  await runBatch();
   assert.equal(email.sendCustomerOrderReceipt.mock.callCount(), 4);
 });
