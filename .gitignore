@@ -7,11 +7,23 @@ node_modules/
 .env.*
 */.env
 */.env.*
+!/backend/.env.example
+!/frontend/.env.example
 
 # Frontend Production Build Artifacts
 dist/
 dist-ssr/
 *.local
+
+# Private material and local diagnostics
+*.pem
+*.key
+*.p12
+*.pfx
+*.log
+*.har
+client_secret*.json
+service-account*.json
 
 # Logs
 npm-debug.log*
@@ -24,3 +36,7 @@ pnpm-debug.log*
 Thumbs.db
 .vscode/
 .idea/
+
+# Encrypted database snapshots and unfinished writes
+*.mcb
+*.mcb.partial
