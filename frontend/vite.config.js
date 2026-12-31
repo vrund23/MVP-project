@@ -9,6 +9,9 @@ export function validateApiUrl({ env, command }) {
     throw new Error('Only VITE_API_URL is allowed in public storefront settings.');
   }
   const value = env.VITE_API_URL?.trim();
+  if (!value && process.env.VERCEL === '1' && Object.hasOwn(process.env, 'VIT_API_URL')) {
+    throw new Error('Use VITE_API_URL (with E) for the public storefront API address.');
+  }
   if (!value) return;
 
   const url = URL.parse(value, 'https://storefront.invalid');
@@ -22,6 +25,9 @@ export function validateApiUrl({ env, command }) {
 }
 
 export default defineConfig({
+  // Filter before Vite resolves client variables. Vercel also injects VITE_VERCEL_*.
+  // The exact-name check above rejects lookalikes such as VITE_API_URL_SECRET.
+  envPrefix: 'VITE_API_URL',
   plugins: [react(), { name: 'validate-api-url', configResolved: validateApiUrl }],
   server: {
     port: 5173

@@ -61,3 +61,37 @@ test('public build rejects accidental secrets and storefront headers protect che
   assert.match(policy, /https:\/\/checkout\.razorpay\.com/);
   assert.doesNotMatch(policy, /unsafe-inline|unsafe-eval/);
 });
+
+test('Vercel metadata stays out of the client while the configured API and session proxy work', async t => {
+  const settings = {
+    VERCEL: '1', VITE_VERCEL_ENV: 'production', VITE_VERCEL_URL: 'metadata-marker',
+    VIT_API_URL: 'typo-marker', VITE_API_URL: 'https://mvp-project-814z.onrender.com/api',
+    VITE_JWT_SECRET: 'secret-marker', MFA_ENCRYPTION_KEY: 'backend-marker',
+  };
+  for (const [name, value] of Object.entries(settings)) {
+    const original = process.env[name];
+    t.after(() => {
+      if (original === undefined) delete process.env[name];
+      else process.env[name] = original;
+    });
+    process.env[name] = value;
+  }
+  const entry = fileURLToPath(new URL('../src/api.js', import.meta.url));
+  const compile = () => build({
+    ...config, envDir: false, configFile: false, publicDir: false, logLevel: 'silent',
+    build: { write: false, lib: { entry, formats: ['es'] } },
+  });
+  const [bundle] = await compile();
+  const code = bundle.output[0].code;
+  assert.doesNotMatch(code, /metadata-marker|secret-marker|backend-marker|typo-marker/);
+  const client = await import('data:text/javascript;base64,' + Buffer.from(code).toString('base64'));
+  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({ success: true, data: [] }));
+  await client.api.getProducts();
+  assert.equal(fetch.mock.calls.at(-1).arguments[0], settings.VITE_API_URL + '/products');
+  await client.api.login({});
+  assert.equal(fetch.mock.calls.at(-1).arguments[0], '/session-api/login');
+  delete process.env.VITE_API_URL;
+  await assert.rejects(compile(), /Use VITE_API_URL/);
+  assert.throws(() => validateApiUrl({ env: { VITE_API_URL_SECRET: 'private-marker' }, command: 'build' }),
+    /Only VITE_API_URL/);
+});
