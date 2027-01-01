@@ -240,6 +240,10 @@ export const api = {
       headers: noBodyAuthHeaders(),
     }).then(handleResponse),
 
+  jobSummary: () =>
+    request(`${BASE_URL}/orders/jobs/summary`, { headers: noBodyAuthHeaders() })
+      .then(res => handleResponse(res, data => Number.isSafeInteger(data?.failed) && data.failed >= 0)),
+
   // GET /api/orders?status=&date=  (owner only)
   // Returns { success, count, data: Order[] } — customer is populated
   getAllOrders: (params = {}) =>

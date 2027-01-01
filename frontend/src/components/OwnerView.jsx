@@ -1431,11 +1431,27 @@ export default function OwnerView({ user }) {
   const [productsLoading, setProductsLoading] = useState(true);
 
   const [ordersError, setOrdersError] = useState('');
+  const [failedJobs, setFailedJobs] = useState(null);
+  const [checkJobs, setCheckJobs] = useState(0);
   const [ordersRefresh, setOrdersRefresh] = useState(0);
   const reloadOrders = () => setOrdersRefresh(n => n + 1);
   const [catalogError, setCatalogError] = useState('');
   const [catalogRefresh, setCatalogRefresh] = useState(0);
   const reloadCatalog = () => setCatalogRefresh(n => n + 1);
+
+  useEffect(() => {
+    if (tab !== 'dashboard') return;
+    let current = true;
+    const refresh = () => api.jobSummary()
+      .then(({ data }) => { if (current) setFailedJobs(data.failed); })
+      .catch(() => { if (current) setFailedJobs('unavailable'); });
+    refresh();
+    window.addEventListener('focus', refresh);
+    return () => {
+      current = false;
+      window.removeEventListener('focus', refresh);
+    };
+  }, [tab, checkJobs]);
 
   useEffect(() => {
     if (tab === 'catalog') return;
@@ -1559,6 +1575,15 @@ export default function OwnerView({ user }) {
         padding: '28px 32px',
         minWidth: 0,
       }}>
+        {tab === 'dashboard' && failedJobs !== null && failedJobs !== 0 && (
+          <div role="status" style={{ background: '#FAF7F2', color: '#2B1E16', padding: 14,
+            borderLeft: '4px solid #C86A28', marginBottom: 16 }}>
+            {failedJobs === 'unavailable'
+              ? 'Background job status is unavailable.'
+              : `${failedJobs} background ${failedJobs === 1 ? 'job needs' : 'jobs need'} review. Ask your administrator to check the failed jobs before retrying.`}
+            {' '}<button type="button" onClick={() => setCheckJobs(n => n + 1)} style={catalogButton}>Refresh status</button>
+          </div>
+        )}
         {catalogError && (tab === 'catalog' || tab === 'dashboard') && (
           <div role="alert" style={{ color: COLORS.dark, marginBottom: 16 }}>
             {catalogError} <button onClick={reloadCatalog} style={catalogButton}>Retry catalog</button>
