@@ -61,6 +61,14 @@ test('authorization and atomic order changes with local MongoDB', async t => {
   assert.equal(signedIn.user.password, undefined);
   await request('/orders', buyer.token, undefined, 403);
   await request('/orders', owner.token);
+  const summary = '/orders/jobs/summary';
+  await request(summary, buyer.token, undefined, 403);
+  const jobs = require('../models/Job');
+  const failed = await jobs.create({ order: buyer.user.id, event: 'fixture', action: 'receipt',
+    state: 'failed', reason: 'private-marker', dueAt: new Date() });
+  assert.deepEqual((await request(summary, owner.token)).data, { failed: 1 });
+  await failed.deleteOne();
+  assert.deepEqual((await request(summary, owner.token)).data, { failed: 0 });
 
   const product = await Product.create({
     ...require('../data/catalog.json')[0], subcategory: 'Dark + Milk (Gift)',

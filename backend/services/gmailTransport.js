@@ -8,7 +8,10 @@ async function post(url, options) {
   });
   if (!response.ok) {
     await response.body?.cancel();
-    throw Object.assign(new Error('Gmail request failed'), { rejected: response.status < 500 });
+    throw Object.assign(new Error('Gmail request failed'), {
+      statusCode: response.status, rejected: response.status < 500 && response.status !== 408,
+      retryAfter: response.headers.get('retry-after'),
+    });
   }
   return response.json();
 }
@@ -46,7 +49,10 @@ module.exports = function gmailTransport(credentials) {
         });
         if (!result?.id || typeof result.id !== 'string') throw new Error('Missing Gmail acknowledgement');
       } catch (error) {
-        throw Object.assign(new Error('Gmail request failed'), { uncertain: !error?.rejected });
+        if (error?.statusCode === 401) token = undefined;
+        throw Object.assign(new Error('Gmail request failed'), {
+          uncertain: !error?.rejected, statusCode: error?.statusCode, retryAfter: error?.retryAfter,
+        });
       }
     },
   };

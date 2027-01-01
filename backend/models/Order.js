@@ -112,6 +112,12 @@ const orderSchema = new mongoose.Schema(
       totalAmount: { type: Number, required: true }
     },
 
+    // A timed-out create is recovered by receipt. Expiry permits a lookup only.
+    gatewayAttempt: {
+      type: new mongoose.Schema({ token: String, until: Date }, { _id: false }),
+      select: false,
+    },
+
     // Payment Tracking
     payment: {
       method: {

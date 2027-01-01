@@ -7,6 +7,7 @@ const { mockAccounts } = require('../test-support/accounts');
 process.env.CLOUDINARY_CLOUD_NAME = 'fixture';
 process.env.CLOUDINARY_API_KEY = 'fixture';
 process.env.CLOUDINARY_API_SECRET = randomBytes(32).toString('hex');
+const { images: uploadCircuit } = require('../services/reliability');
 const { uploader } = require('../config/cloudinary');
 
 // One pixel in each supported format.
@@ -142,6 +143,8 @@ test('stream errors, provider errors and invalid metadata fail safely', { timeou
     uploadStream((options, finish) => finish(null, { ...asset(options), public_id: 'bakery_catalog/other' })),
     uploadStream((options, finish) => finish(null, { ...asset(options), secure_url: 'http://example.test/cake' })),
   ]) {
+    // Each provider fault exercises an independent request with a healthy circuit.
+    uploadCircuit.reset();
     upload.mock.mockImplementationOnce(implementation);
     const res = await fetch(base + 'single', {
       method: 'POST', headers, body: images('image', [png, 'png']),
@@ -161,6 +164,7 @@ test('invalid provider format or byte count cannot escape or leave a new asset b
   for (const metadata of [{ format: { debug: 'private-marker' } }, { format: 'jpg' },
     { bytes: 0 }, { bytes: -1 }, { bytes: '123' }, { bytes: 1.2 }]) {
     const before = destroy.mock.callCount();
+    uploadCircuit.reset();
     upload.mock.mockImplementationOnce(uploadStream((options, finish) => {
       finish(null, { ...asset(options), ...metadata });
     }));
@@ -178,6 +182,7 @@ test('a failed stream cleans up an acknowledged asset even after the response', 
   const log = t.mock.method(console, 'error', () => {});
   const cleanup = t.mock.method(uploader, 'destroy', async () => { throw new Error('private-marker'); });
   for (const late of [false, true]) {
+    uploadCircuit.reset();
     let acknowledge;
     const before = cleanup.mock.callCount();
     upload.mock.mockImplementationOnce((options, finish) => new Writable({

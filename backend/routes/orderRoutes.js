@@ -4,6 +4,7 @@ const router = express.Router();
 const { requireJson, methodNotAllowed } = require('../middleware/http');
 
 const {
+  jobSummary,
   createOrder,
   getMyOrders,
   getOrderById,
@@ -22,6 +23,8 @@ router.get('/', ownerOnly, getAllOrders);
 router.all('/', methodNotAllowed('GET', 'POST'));
 
 // Resolve this collection before the dynamic order ID for every method.
+router.get('/jobs/summary', ownerOnly, jobSummary);
+router.all('/jobs/summary', methodNotAllowed('GET'));
 router.get('/my-orders', protect, getMyOrders);
 router.all('/my-orders', methodNotAllowed('GET'));
 

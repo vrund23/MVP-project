@@ -17,7 +17,7 @@ test('durable order events, worker recovery and scheduled checks', async t => {
   const Product = require('../models/Product');
   const Order = require('../models/Order');
   const api = require('../config/razorpay');
-  const { runBatch, retry } = require('../services/jobWorker');
+  const { runBatch, retry, resolve } = require('../services/jobWorker');
   const { createOrder, cancelOrder, updateOrderStatus } = require('../services/orderService');
   const mail = require('../services/emailService');
   for (const name of Object.keys(mail)) t.mock.method(mail, name, async () => true);
@@ -70,9 +70,10 @@ test('durable order events, worker recovery and scheduled checks', async t => {
     assert.equal(receipt.callCount(), 1);
     assert.equal(ticket.callCount(), 1);
     assert.equal(notices.calls[0].arguments[1], 'stock');
-    assert.equal((await job(order, 'receipt')).dueAt.getTime(), now + minute);
-    assert.equal(await run(now + minute - 1), 0);
-    assert.equal(await run(now + minute), 1);
+    const due = +(await job(order, 'receipt')).dueAt;
+    assert.ok(due >= now + minute && due < now + 1.25 * minute);
+    assert.equal(await run(due - 1), 0);
+    assert.equal(await run(due), 1);
     assert.equal(receipt.callCount(), 2);
     assert.equal(ticket.callCount(), 1);
     assert.equal((await job(order, 'receipt')).state, 'done');
@@ -107,10 +108,12 @@ test('durable order events, worker recovery and scheduled checks', async t => {
     ticket.mockImplementation(async () => false);
     receipt.mockImplementationOnce(async () => { throw Object.assign(new Error('private-marker'), { uncertain: true }); });
     let now = Date.now() + 1000;
-    for (const delay of [0, 1, 5, 15, 60]) await run(now += delay * minute);
+    for (const delay of [0, 2, 3, 5, 10]) await run(now += delay * minute);
     const held = await job(order, 'receipt');
     assert.equal(held.reason, 'DELIVERY_UNKNOWN');
     assert.equal(held.attempts, 1);
+    await assert.rejects(retry(String(held._id)));
+    assert.equal(held.history[0].code, 'DELIVERY_UNKNOWN');
     const exhausted = await job(order, 'ticket');
     assert.equal(exhausted.reason, 'RETRIES_EXHAUSTED');
     assert.equal(exhausted.attempts, 5);
@@ -125,6 +128,9 @@ test('durable order events, worker recovery and scheduled checks', async t => {
     assert.equal((await job(order, 'ticket')).state, 'done');
     assert.equal((await job(order, 'receipt')).state, 'failed');
     assert.equal(command('once').status, 0);
+    await resolve(String(held._id));
+    assert.equal((await job(order, 'receipt')).state, 'resolved');
+    await assert.rejects(retry(String(held._id), true));
     await cancelOrder(order.id, customer);
     await run(now);
   });
@@ -144,7 +150,7 @@ test('durable order events, worker recovery and scheduled checks', async t => {
     assert.equal(list.mock.calls[0].arguments[0], gatewayId);
     fetch.mock.mockImplementation(async () => ({ ...payment }));
     const before = receipt.callCount();
-    await run(now + 11 * minute);
+    await run(now + 12 * minute);
     assert.equal((await Order.findById(order.id)).payment.status, 'paid');
     assert.equal(receipt.callCount(), before + 1);
     await cancelOrder(order.id, customer);
@@ -176,7 +182,9 @@ test('durable order events, worker recovery and scheduled checks', async t => {
     assert.equal((await job(order, 'capture')).state, 'queued');
     const expired = await job(order, 'review');
     assert.equal(expired.reason, 'LEASE_EXPIRED');
-    await retry(String(expired._id));
+    await assert.rejects(retry(String(expired._id)));
+    const attempts = await Promise.allSettled([retry(String(expired._id), true), retry(String(expired._id), true)]);
+    assert.equal(attempts.filter(result => result.status === 'fulfilled').length, 1);
     await run(now);
     assert.equal(notices.calls.at(-1).arguments[1], 'review');
     assert.equal((await Order.findById(order.id)).orderStatus, 'placed');

@@ -1,4 +1,5 @@
 const crypto = require('node:crypto');
+const { checkout, gatewayReads, providerError } = require('./reliability');
 const { readJson } = require('../serialization');
 const { webhookSecret } = require('../config/environment');
 const { toPaise } = require('../money');
@@ -42,53 +43,108 @@ function pendingFilter(order) {
   return { ...purchase(order), orderStatus: order.orderStatus, 'payment.status': 'pending' };
 }
 
-async function createGatewayOrder(orderId, amount) {
-  let gateway;
-  try {
-    gateway = await razorpay.orders.create({
-      amount, currency: 'INR', receipt: 'rcpt_' + orderId,
-      notes: { orderId: String(orderId) },
-    });
-  } catch {
-    throw new ServiceError(502, 'Unable to create a payment gateway order.');
-  }
+const receipt = id => 'rcpt_' + id;
+const inProgress = () => Object.assign(
+  new ServiceError(409, 'Payment setup is in progress. Refresh My Orders before trying again.'),
+  { retryMs: 5000 },
+);
+
+async function readGateway(read, message) {
+  return gatewayReads.run(async () => {
+    try {
+      return await read();
+    } catch (error) {
+      throw providerError(error, message);
+    }
+  });
+}
+
+function validateGateway(gateway, orderId, amount) {
   if (!validGatewayId(gateway?.id) || gateway.currency !== 'INR' ||
-      (gateway.amount !== amount && gateway.amount !== String(amount))) {
+      (gateway.amount !== amount && gateway.amount !== String(amount)) ||
+      (gateway.receipt != null && gateway.receipt !== receipt(orderId)) ||
+      (gateway.notes?.orderId != null && gateway.notes.orderId !== String(orderId))) {
     throw new ServiceError(502, 'Unexpected payment gateway response.');
   }
+}
+
+async function findReceipt(orderId, amount) {
+  const result = await readGateway(() => razorpay.orders.all({ receipt: receipt(orderId), count: 2 }),
+    'Unable to check the existing payment order. Do not pay again.');
+  const match = result?.items?.[0];
+  if (!Array.isArray(result?.items) || result.items.length !== 1 ||
+      match?.receipt !== receipt(orderId) || match.notes?.orderId !== String(orderId)) {
+    throw new ServiceError(503, 'Payment setup needs review. Check My Orders and do not pay again.');
+  }
+  validateGateway(match, orderId, amount);
+  return match;
+}
+
+// A single MongoDB write claims the right to create. Never hold a transaction
+// across a provider call. An expired claim permits only a read by receipt.
+async function prepareGateway(order, amount, recoverOnly = false) {
+  const filter = { ...pendingFilter(order), 'payment.razorpayOrderId': null };
+  const token = crypto.randomUUID();
+  const now = new Date();
+  const claim = extra => Order.findOneAndUpdate({ ...filter, ...extra }, {
+    $set: { gatewayAttempt: { token, until: new Date(now.getTime() + 60000) } },
+  }, { timestamps: false });
+  const creating = !recoverOnly && await claim({ gatewayAttempt: null });
+  if (!creating && !await claim({ 'gatewayAttempt.until': { $lte: now } })) {
+    const saved = await Order.findOne(pendingFilter(order));
+    if (validGatewayId(saved?.payment.razorpayOrderId)) return saved.payment.razorpayOrderId;
+    throw inProgress();
+  }
+  const owned = { ...filter, 'gatewayAttempt.token': token };
+  let gateway;
+  try {
+    if (creating) {
+      gateway = await checkout.run(async () => {
+        try {
+          const created = await razorpay.orders.create({
+            amount, currency: 'INR', receipt: receipt(order._id), notes: { orderId: String(order._id) },
+          });
+          validateGateway(created, order._id, amount);
+          return created;
+        } catch (error) {
+          const safe = providerError(error, 'Unable to confirm payment setup. Retry from My Orders.');
+          // Only an explicit rejection before creation permits a fresh attempt.
+          safe.rejected = [400, 401, 403, 422, 429].includes(error?.statusCode);
+          throw safe;
+        }
+      });
+    } else {
+      gateway = await findReceipt(order._id, amount);
+    }
+  } catch (error) {
+    if (creating && (error.deferred || error.rejected)) {
+      await Order.updateOne(owned, { $unset: { gatewayAttempt: 1 } }, { timestamps: false });
+    }
+    throw error;
+  }
+  const result = await Order.updateOne(owned, {
+    $set: { 'payment.razorpayOrderId': gateway.id }, $unset: { gatewayAttempt: 1 },
+  });
+  if (result.modifiedCount !== 1) throw inProgress();
   return gateway.id;
 }
 
 exports.createRazorpayOrder = async (actor, orderId) => {
   const order = await authorizedOrder(actor, orderId);
   if (!pendingPayment(order)) throw new ServiceError(409, 'This order cannot accept online payment.');
-
   const amount = toPaise(order.pricing.totalAmount);
   if (!amount) throw new ServiceError(400, 'Order total is invalid for online payment.');
-  let gatewayId = order.payment.razorpayOrderId;
-  if (gatewayId == null) {
-    gatewayId = await createGatewayOrder(order._id, amount);
-    // A retry reuses the saved ID. Never overwrite another checkout in progress.
-    const result = await Order.updateOne(
-      { ...pendingFilter(order), 'payment.razorpayOrderId': null },
-      { $set: { 'payment.razorpayOrderId': gatewayId } },
-    );
-    if (result.modifiedCount !== 1) throw new ServiceError(409, 'Order changed. Please retry checkout.');
-  } else if (!validGatewayId(gatewayId)) {
-    throw new ServiceError(502, 'Unexpected payment gateway response.');
-  }
+  const gatewayId = order.payment.razorpayOrderId ?? await prepareGateway(order, amount);
+  if (!validGatewayId(gatewayId)) throw new ServiceError(502, 'Unexpected payment gateway response.');
   return {
     razorpayOrderId: gatewayId, amount, currency: 'INR',
     keyId: razorpay.key_id, internalOrderId: order._id,
   };
 };
 
-async function fetchPayment(paymentId) {
-  try {
-    return await razorpay.payments.fetch(paymentId);
-  } catch {
-    throw new ServiceError(502, 'Unable to check payment. Retry verification before paying again.');
-  }
+function fetchPayment(paymentId) {
+  return readGateway(() => razorpay.payments.fetch(paymentId),
+    'Unable to check payment. Retry verification before paying again.');
 }
 
 function checkPayment(order, paymentId, payment) {
@@ -181,12 +237,8 @@ function signedEvent(body, signature) {
 // A payment's refunded amount alone can include refunds still being processed.
 // Cross-check the cumulative amount so retries never add the same refund twice.
 async function processedRefunds(payment, refundId) {
-  let list;
-  try {
-    list = await razorpay.payments.fetchMultipleRefund(payment.id, { count: 100 });
-  } catch {
-    throw new ServiceError(502, 'Unable to check refunds.');
-  }
+  const list = await readGateway(() => razorpay.payments.fetchMultipleRefund(payment.id, { count: 100 }),
+    'Unable to check refunds.');
   const ids = new Set();
   let total = 0;
   if (!Array.isArray(list?.items)) throw new ServiceError(502, 'Invalid refund list.');
@@ -223,11 +275,17 @@ exports.handleWebhook = async (body, signature) => {
 // Only internal jobs use this entry point. Fetch from the configured account,
 // binding the lookup to both the local order and its saved gateway order.
 exports.reconcileOrder = async order => {
+  if (razorpay && !order.payment.razorpayOrderId && order.gatewayAttempt && pendingPayment(order)) {
+    const amount = toPaise(order.pricing.totalAmount);
+    if (!amount) throw new ServiceError(409, 'Invalid payment amount.');
+    order.payment.razorpayOrderId = await prepareGateway(order, amount, true);
+  }
   const gatewayId = order.payment.razorpayOrderId;
   if (!razorpay || !validGatewayId(gatewayId)) throw new ServiceError(503, 'Payment lookup unavailable.');
   let id = order.payment.transactionId;
   if (!id) {
-    const list = await razorpay.orders.fetchPayments(gatewayId);
+    const list = await readGateway(() => razorpay.orders.fetchPayments(gatewayId),
+      'Unable to check payments.');
     if (!Array.isArray(list?.items)) throw new ServiceError(502, 'Invalid payment list.');
     const candidates = list.items.filter(item => ['captured', 'refunded'].includes(item?.status));
     if (!candidates.length) return;

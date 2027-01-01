@@ -10,6 +10,7 @@
     "dev": "node --watch server.js",
     "jobs:status": "node maintenance/jobs.js status",
     "jobs:once": "node maintenance/jobs.js once",
+    "jobs:resolve": "node maintenance/jobs.js resolve",
     "jobs:retry": "node maintenance/jobs.js retry",
     "db:check": "node maintenance/cli.js check",
     "db:backup": "node maintenance/cli.js backup",

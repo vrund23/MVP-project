@@ -8,11 +8,12 @@ const logger = require('../logger');
 const { requestLogFields } = require('../middleware/requestContext');
 const ServiceError = require('./ServiceError');
 
+const { images, providerError } = require('./reliability');
 const catalogFolder = 'bakery_catalog';
 
 async function writeImage(buffer, name, response) {
   const stream = uploader.upload_stream({
-    folder: catalogFolder,
+    folder: catalogFolder, timeout: 15000,
     public_id: name,
     overwrite: false,
     format: 'webp',
@@ -35,7 +36,13 @@ async function uploadImage(buffer, trackCreated) {
     trackCreated(publicId);
     return result;
   });
-  const [result] = await Promise.all([confirmed, writeImage(buffer, name, response)]);
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error('Upload timeout')), 20000);
+  });
+  const [result] = await Promise.race([
+    Promise.all([confirmed, writeImage(buffer, name, response)]), timeout,
+  ]).finally(() => clearTimeout(timer));
   if (result.format !== 'webp' || !Number.isSafeInteger(result.bytes) || result.bytes <= 0) {
     throw new Error('Invalid catalog asset metadata');
   }
@@ -49,7 +56,7 @@ async function uploadImage(buffer, trackCreated) {
 }
 
 async function cleanup(ids) {
-  const results = await Promise.allSettled(ids.map(async id => (await uploader.destroy(id))?.result));
+  const results = await Promise.allSettled(ids.map(async id => (await uploader.destroy(id, { timeout: 15000 }))?.result));
   if (results.some(item => item.status === 'rejected' || !['ok', 'not found'].includes(item.value))) {
     logger.error('Catalog upload cleanup failed', requestLogFields());
   }
@@ -57,6 +64,10 @@ async function cleanup(ids) {
 
 exports.uploadImages = async buffers => {
   if (!uploader) throw new ServiceError(503, 'Catalog image uploads are unavailable.');
+  return images.run(() => uploadBatch(buffers));
+};
+
+async function uploadBatch(buffers) {
   const created = [];
   let failed = false;
   function trackCreated(id) {
@@ -73,8 +84,9 @@ exports.uploadImages = async buffers => {
 
   failed = true;
   await cleanup(created);
-  throw new ServiceError(502, 'Image upload failed. Please try again.');
-};
+  const failure = results.find(item => item.status === 'rejected');
+  throw providerError(failure.reason, 'Image upload failed. Please try again.');
+}
 
 exports.deleteImage = async publicId => {
   const validSegment = part => part !== '.' && part !== '..' && part === part.trim() &&
@@ -87,7 +99,7 @@ exports.deleteImage = async publicId => {
   if (!uploader) throw new ServiceError(503, 'Catalog image deletion is unavailable.');
   let result;
   try {
-    result = await uploader.destroy(publicId);
+    result = await uploader.destroy(publicId, { timeout: 15000 });
   } catch {
     throw new ServiceError(502, 'Image deletion failed. Please try again.');
   }

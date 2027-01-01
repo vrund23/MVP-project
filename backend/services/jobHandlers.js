@@ -17,7 +17,7 @@ async function reconcile(job, order, now) {
   if (cancelled !== (job.event === 'order.cancelled')) return 'skipped';
   if (job.action === 'capture' && payment.status !== 'pending') return 'skipped';
   const age = now - job.createdAt;
-  if (payment.razorpayOrderId) await payments.reconcileOrder(order);
+  if (payment.razorpayOrderId || order.gatewayAttempt) await payments.reconcileOrder(order);
   const latest = await Order.findById(order._id, 'payment orderStatus').lean();
   if (!latest || latest.payment.status === 'refunded') return 'done';
   if (job.action === 'capture') {
@@ -84,7 +84,9 @@ async function deliver(job, order, now) {
 }
 
 async function execute(job, now) {
-  const order = await Order.findById(job.order).lean();
+  const query = Order.findById(job.order);
+  if (financial.includes(job.action)) query.select('+gatewayAttempt');
+  const order = await query.lean();
   if (!order) return 'skipped';
   if (financial.includes(job.action)) return reconcile(job, order, now);
   const result = await deliver(job, order, now);

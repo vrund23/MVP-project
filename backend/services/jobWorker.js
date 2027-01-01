@@ -9,26 +9,44 @@ const { financial } = require('./notificationService');
 const { execute } = require('./jobHandlers');
 
 const minute = 60000;
-const delays = [1, 5, 15, 60];
+const { retryDelay } = require('./reliability');
+const maxAttempts = 5;
+const leaseMs = 3 * minute;
+
+// Only fixed internal codes, no raw errors or provider data.
+function history(code, at, attempt) {
+  return { history: { $each: [{ code, at: new Date(at), attempt }], $slice: -20 } };
+}
+
+function owns(job, now) {
+  return { _id: job._id, state: 'running', lease: job.lease, dueAt: { $gt: new Date(now) } };
+}
+
+async function renew(job, now) {
+  const result = await Job.updateOne(owns(job, now), { $set: { dueAt: new Date(now + leaseMs) } });
+  if (!result.matchedCount) throw new Error('Expired claim');
+}
 
 async function recover(now) {
   const expired = { state: 'running', dueAt: { $lte: new Date(now) } };
   // A crashed sender may have handed the message to the provider. A human
   // must check its delivery history before replay. Gateway reads are safe.
   const held = await Job.updateMany({ ...expired, $or: [
-    { action: { $nin: financial } }, { attempts: { $gt: delays.length } },
-  ] }, { $set: { state: 'failed', reason: 'LEASE_EXPIRED' }, $unset: { lease: 1 } });
+    { action: { $nin: financial } }, { attempts: { $gte: maxAttempts } },
+  ] }, { $set: { state: 'failed', reason: 'LEASE_EXPIRED' }, $push: history('LEASE_EXPIRED', now), $unset: { lease: 1 } });
   if (held.modifiedCount) logger.error('Expired jobs need review', { count: held.modifiedCount });
-  await Job.updateMany({ ...expired, action: { $in: financial }, attempts: { $lte: delays.length } },
-    { $set: { state: 'queued' }, $unset: { lease: 1 } });
+  await Job.updateMany({ ...expired, action: { $in: financial }, attempts: { $lt: maxAttempts } },
+    { $set: { state: 'queued' }, $push: history('LEASE_RECOVERED', now), $unset: { lease: 1 } });
 }
 
 async function processJob(job, clock) {
-  let outcome;
+  let outcome, wait = 0;
   try {
     outcome = await execute(job, clock());
   } catch (error) {
-    outcome = error?.uncertain ? 'uncertain' : 'retry';
+    wait = error?.retryMs || 0;
+    outcome = error?.uncertain ? 'uncertain' : error?.deferred ? 'deferred' :
+      error?.permanent ? 'permanent' : 'retry';
   }
   const now = clock();
   const set = {};
@@ -36,20 +54,27 @@ async function processJob(job, clock) {
     Object.assign(set, { state: 'queued', dueAt: outcome, attempts: 0 });
   } else if (outcome === 'skipped' || outcome === 'done') {
     Object.assign(set, { state: outcome, finishedAt: new Date(now) });
-  } else if (outcome === 'retry' && job.attempts <= delays.length) {
-    Object.assign(set, { state: 'queued', dueAt: new Date(now + delays[job.attempts - 1] * minute) });
+  } else if (outcome === 'deferred') {
+    // No provider attempt was made. Do not drain the retry budget during an outage.
+    Object.assign(set, { state: 'queued', attempts: job.attempts - 1,
+      dueAt: new Date(now + Math.max(wait, 5000) + Math.floor(Math.random() * 5000)) });
+  } else if (outcome === 'retry' && job.attempts < maxAttempts) {
+    Object.assign(set, { state: 'queued', dueAt: new Date(now + retryDelay(job.attempts, wait)) });
     logger.warn('Background job retry scheduled', { ...requestLogFields(), count: job.attempts });
   } else {
     set.state = 'failed';
     set.reason = outcome === 'uncertain' ? 'DELIVERY_UNKNOWN' :
-      outcome === 'retry' ? 'RETRIES_EXHAUSTED' : 'REVIEW_REQUIRED';
+      outcome === 'permanent' ? 'PROVIDER_REJECTED' : outcome === 'retry' ? 'RETRIES_EXHAUSTED' : 'REVIEW_REQUIRED';
     logger.error('Background job needs review', { ...requestLogFields(), code: set.reason });
   }
 
   // Never let an expired worker acknowledge a later attempt. A failed DB ack
   // is intentionally outside the catch above, not treated as a provider failure.
-  const result = await Job.updateOne({ _id: job._id, state: 'running', lease: job.lease },
-    { $set: set, $unset: { lease: 1 } });
+  const update = { $set: set, $unset: { lease: 1 } };
+  if (set.reason || outcome === 'retry') {
+    update.$push = history(set.reason || 'RETRY_SCHEDULED', now, job.attempts);
+  }
+  const result = await Job.updateOne(owns(job, now), update);
   if (!result.matchedCount) logger.warn('Background job lost its lease', requestLogFields());
 }
 
@@ -65,12 +90,12 @@ async function runBatch({ clock = Date.now, stopped = () => false, limit = 25, c
     const now = clock();
     const job = await Job.findOneAndUpdate(
       { ...enabled, state: 'queued', dueAt: { $lte: new Date(now) } },
-      { $set: { state: 'running', dueAt: new Date(now + 3 * minute), lease: randomUUID() },
+      { $set: { state: 'running', dueAt: new Date(now + leaseMs), lease: randomUUID() },
         $inc: { attempts: 1 } },
       { sort: { dueAt: 1, _id: 1 }, returnDocument: 'after' },
     ).lean();
     if (!job) break;
-    await runJobContext(job, () => processJob(job, clock));
+    await runJobContext(job, () => processJob(job, clock), () => renew(job, clock()));
     count++;
   }
   return count;
@@ -98,11 +123,23 @@ function startWorker() {
   };
 }
 
-async function retry(id) {
+async function review(id, resolve, confirmedUnsent) {
   if (!/^[a-f0-9]{24}$/.test(id)) throw new Error('Invalid job ID');
-  const result = await Job.updateOne({ _id: id, state: 'failed' },
-    { $set: { state: 'queued', dueAt: new Date(), attempts: 0 }, $unset: { reason: 1 } });
-  if (!result.modifiedCount) throw new Error('No failed job matched');
+  const filter = { _id: id, state: 'failed' };
+  if (!resolve && !confirmedUnsent) {
+    filter.$or = [{ action: { $in: financial } },
+      { reason: { $nin: ['DELIVERY_UNKNOWN', 'LEASE_EXPIRED'] } }];
+  }
+  const now = new Date();
+  const update = resolve
+    ? { $set: { state: 'resolved', finishedAt: now } }
+    : { $set: { state: 'queued', dueAt: now, attempts: 0 }, $unset: { reason: 1 } };
+  update.$push = history(resolve ? 'RESOLVED' : confirmedUnsent ? 'CONFIRMED_UNSENT' : 'MANUAL_RETRY', now);
+  const result = await Job.updateOne(filter, update);
+  if (!result.modifiedCount) throw new Error('No eligible failed job matched');
 }
 
-module.exports = { startWorker, runBatch, retry };
+const retry = (id, confirmedUnsent = false) => review(id, false, confirmedUnsent);
+const resolve = id => review(id, true, false);
+
+module.exports = { startWorker, runBatch, retry, resolve };

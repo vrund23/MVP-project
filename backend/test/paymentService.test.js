@@ -36,10 +36,12 @@ function signed(paymentId) {
 
 test('gateway errors and malformed responses are safe 502s and never persist', async t => {
   t.mock.method(Order, 'findById', async () => ({ ...pending, payment: { ...pending.payment, razorpayOrderId: null } }));
+  const claim = t.mock.method(Order, 'findOneAndUpdate', async () => pending);
   const save = t.mock.method(Order, 'updateOne', async () => ({ modifiedCount: 1 }));
   const valid = { id: 'order_test', currency: 'INR', amount: 115 };
   for (const result of [null, { ...valid, id: 'invalid' }, { ...valid, id: ['order_test'] },
     { ...valid, amount: [115] }, { ...valid, currency: 'USD' }, new Error('private-marker')]) {
+    require('../services/reliability').checkout.reset();
     gateway.mock.mockImplementation(async () => {
       if (result instanceof Error) throw result;
       return result;
@@ -51,6 +53,7 @@ test('gateway errors and malformed responses are safe 502s and never persist', a
       return true;
     });
   }
+  assert.equal(claim.mock.callCount(), 6);
   assert.equal(save.mock.callCount(), 0);
 });
 

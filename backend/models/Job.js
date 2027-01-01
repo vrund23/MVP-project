@@ -15,10 +15,13 @@ const schema = new mongoose.Schema({
   role: String,
   createdAt: { type: Date, default: Date.now },
   dueAt: { type: Date, required: true },
-  state: { type: String, default: 'queued', enum: ['queued', 'running', 'failed', 'done', 'skipped'] },
+  state: { type: String, default: 'queued', enum: ['queued', 'running', 'failed', 'done', 'skipped', 'resolved'] },
   lease: String,
   attempts: { type: Number, default: 0 },
   reason: String,
+  history: { type: [new mongoose.Schema({
+    at: Date, code: String, attempt: Number,
+  }, { _id: false })], default: undefined },
   finishedAt: Date,
 }, { versionKey: false });
 

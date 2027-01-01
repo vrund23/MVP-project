@@ -98,6 +98,9 @@ function handleError(err, req, res, next) {
   if (req.context) res.set('X-Request-ID', req.context.requestId);
 
   if (err instanceof ServiceError) {
+    if (Number.isFinite(err.retryMs) && err.retryMs > 0) {
+      res.set('Retry-After', String(Math.ceil(err.retryMs / 1000)));
+    }
     if (err.status === 502) res.locals.failureCode = 'UPSTREAM_FAILURE';
     if (err.status === 503) res.locals.failureCode = 'SERVICE_UNAVAILABLE';
     return fail(res, err.status, err.message);

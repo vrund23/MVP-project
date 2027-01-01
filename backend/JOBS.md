@@ -31,7 +31,7 @@ Set JOB_WORKER=external on the API only after the separate runner is working. Re
 | Pending online checkout | Check every 10 minutes for up to one day. After 15 minutes send one kitchen review notice if still pending. No automatic cancellation or stock release. |
 | Captured payment | Check after 15 minutes and again after a day. Signed webhooks remain the primary source of later changes. |
 | Online cancellation or detected partial refund | Recheck at 15-minute intervals during the first day of the watch, then every six hours up to seven days. An outstanding paid cancellation then requires review. |
-| Finished work | MongoDB expires done and skipped jobs after seven days using its TTL monitor. Failed jobs remain for review. |
+| Finished work | MongoDB expires done, skipped and manually resolved jobs after seven days using its TTL monitor. Failed jobs remain for review. |
 
 Checks fetch payment details from the configured account and validate the gateway order, payment ID, currency, amount and capture. Refund totals must match processed provider records. Jobs never create charges or issue refunds. Cancellation and restocking still require the existing authorized transaction.
 
@@ -45,9 +45,12 @@ Run from the project root on a trusted host with backend settings. The status co
 npm --prefix backend run jobs:status
 ```
 
-Clear failures retry after 1, 5, 15 and 60 minutes, up to five attempts. A lost acknowledgement can still mean successful delivery. The system cannot guarantee exactly-once delivery across a provider outage.
+The owner dashboard shows the number of failed jobs on load, on focus and on manual refresh. A missing count during an outage is shown as unavailable. The owner-only endpoint GET /api/orders/jobs/summary returns just the count. The protected CLI reports up to 20 recent failure and recovery events per listed job. Only a job in the failed state can be retried or resolved.
+
+Temporary failures retry after 1, 2, 4 and 8 minutes plus up to 25% random jitter, up to five attempts total. A longer provider Retry-After takes precedence up to one day. Waiting behind an open circuit does not consume an attempt. A lost acknowledgement can still mean successful delivery. The system cannot guarantee exactly-once delivery across a provider outage.
 
 - **DELIVERY_UNKNOWN** or **LEASE_EXPIRED** means a submission may already have succeeded. Check provider delivery history, the order and its current state first. Never retry a confirmed delivery. An expired three-minute claim on a safe gateway read is retried within the attempt limit.
+- **PROVIDER_REJECTED** means a permanent provider rejection. Verify the destination, account permissions and credentials first.
 - **RETRIES_EXHAUSTED** means check credentials and provider health before replaying.
 - **REVIEW_REQUIRED** means check the order, buyer address or outstanding refund. Resolve the underlying problem before replaying.
 
@@ -57,8 +60,27 @@ To requeue one confirmed failed job, replace JOB_ID with its 24-character job ID
 npm --prefix backend run jobs:retry -- JOB_ID
 ```
 
+For an email marked DELIVERY_UNKNOWN or LEASE_EXPIRED, ordinary replay is blocked. Check provider records, the current order and any in-flight worker. Only after confirming that the earlier send did not succeed, use the explicit override below. If the provider already delivered it or the action has been handled separately, use resolve instead. Resolution records the decision and does not change order, payment or inventory state.
+
+```sh
+npm --prefix backend run jobs:retry -- JOB_ID --confirmed-unsent
+npm --prefix backend run jobs:resolve -- JOB_ID
+```
+
 To run one batch manually on an approved target, use the command below. This can send mail and update payment records.
 
 ```sh
 npm --prefix backend run jobs:once
 ```
+
+## Reliability and recovery
+
+The checkout key already supplied by the storefront identifies one normalized cart for one customer. Keep that key for retries. Clients that omit the optional key cannot deduplicate separate checkout submissions. Never switch an existing online order to COD automatically.
+
+A MongoDB claim reserves Razorpay creation before the outbound call. A competing request may receive 409 while the first is running. After an uncertain result, allow 60 seconds for the claim to expire. The next request or scheduled check looks up the receipt and verifies the local order reference, amount and currency. An expired claim permits a lookup only. The worker never creates a gateway order. If no unique matching receipt can be verified, check the Razorpay dashboard and the local order before resolving the issue. Do not clear the claim, resend a charge, or release stock on the strength of a timeout. If an unpaid abandoned order is confirmed, use the normal authorized cancellation flow where eligible.
+
+The API uses independent in-memory circuit breakers for gateway order creation, payment reads, email and catalog uploads. After three consecutive transient failures, calls pause for 30 seconds. Throttling or a provider retry hint can pause calls sooner. A single request probes recovery in each process. A restart clears that process's counters. MongoDB order claims, queued work, worker leases and failure history survive a process restart. Short-lived external runners share database safeguards but do not share circuit state.
+
+When online checkout is paused, new COD purchases remain available. A valid checkout replay can still return its existing order. Independent payment verification and refund checks continue when their provider is available. A mail outage leaves work queued or held for review. Catalog reads remain available when uploads fail. Database outages must fail closed for transactions. Keep the existing Render readiness check on /api/ready.
+
+For staging verification, use the local test suite with a disposable replica set first. Check the configured database and payment mode before any separately approved hosted exercise. Deploy the backend before the dashboard where possible. An older backend may show an unavailable job count until it is upgraded.

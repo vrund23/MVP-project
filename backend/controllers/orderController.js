@@ -1,12 +1,19 @@
 const { parseDeliveryDate } = require("../serialization");
 const { DAY, bakeryMidnight } = require("../validation");
 const Order = require("../models/Order");
+const Job = require("../models/Job");
 const orderService = require("../services/orderService");
 const orderStatuses = Order.schema.path("orderStatus").enumValues;
 
 function badRequest(res, message) {
   return res.status(400).json({ success: false, message });
 }
+
+// Only aggregate counts leave the backend. Replays require a trusted operator.
+exports.jobSummary = async (_req, res) => {
+  const failed = await Job.countDocuments({ state: "failed" });
+  res.json({ success: true, data: { failed } });
+};
 
 exports.createOrder = async (req, res) => {
   const { order, replayed } = await orderService.createOrder(req.user, req.body, req.get("Idempotency-Key"));

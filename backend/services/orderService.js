@@ -10,6 +10,7 @@ const User = require("../models/User");
 const ServiceError = require("./ServiceError");
 const notifications = require("./notificationService");
 const razorpay = require("../config/razorpay");
+const { checkout: onlineCheckout } = require("./reliability");
 
 const noteFields = ["cakeMessage", "greetingCardMessage", "dietaryNote"];
 const addressFields = ["recipientName", "recipientPhone", "street", "city", "pincode"];
@@ -192,6 +193,7 @@ async function placeOrder(customer, checkout, identity) {
   if (paymentMethod !== "cod" && !razorpay) {
     throw new ServiceError(503, "Online payment is unavailable. Choose cash on delivery.");
   }
+  if (paymentMethod !== "cod") onlineCheckout.check();
   const { products, snapshots, pricing, checkLeadTime } = await priceCart(items, fulfillment, paymentMethod);
   const order = new Order({
     ...identity,

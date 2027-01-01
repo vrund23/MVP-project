@@ -3,6 +3,7 @@ const nodemailer = require('nodemailer');
 const logger = require('../logger');
 const { requestLogFields, getRequestContext } = require('../middleware/requestContext');
 
+const { mail: circuit, providerError } = require('./reliability');
 const mail = require('../config/environment').mailConfig();
 const transporter = mail?.gmail
   ? require('./gmailTransport')(mail.gmail)
@@ -10,7 +11,21 @@ const transporter = mail?.gmail
     ...mail.transport, connectionTimeout: 10000, greetingTimeout: 10000, socketTimeout: 20000,
   });
 
-async function sendMail({ from, to, subject, html }) {
+async function sendMail(message) {
+  // Fence a slow recipient lookup before crossing the external side-effect boundary.
+  await getRequestContext()?.renewLease?.();
+  return circuit.run(async () => {
+    try {
+      return await submit(message);
+    } catch (error) {
+      const failure = providerError(error, 'Email delivery failed.');
+      if (error?.responseCode >= 500) failure.permanent = true;
+      throw failure;
+    }
+  });
+}
+
+async function submit({ from, to, subject, html }) {
   if (mail.gmail) return transporter.sendMail({ from, to, subject, html });
   const jobId = getRequestContext()?.jobId;
   try {
@@ -25,7 +40,10 @@ async function sendMail({ from, to, subject, html }) {
     });
     if (!response.ok) {
       await response.body?.cancel();
-      throw Object.assign(new Error('Email rejected'), { rejected: response.status < 500 });
+      throw Object.assign(new Error('Email rejected'), {
+        statusCode: response.status, rejected: response.status < 500 && response.status !== 408,
+        retryAfter: response.headers.get('retry-after'),
+      });
     }
     const result = await response.json();
     if (typeof result?.id !== 'string' || !result.id.trim()) throw new Error('Missing acknowledgement');
@@ -33,12 +51,15 @@ async function sendMail({ from, to, subject, html }) {
     // A lost acknowledgement may mean the email was already accepted.
     const rejected = error?.rejected === true || error?.responseCode >= 400 ||
       ['CONN', 'AUTH', 'EHLO', 'RCPT TO', 'MAIL FROM'].includes(error?.command);
-    throw Object.assign(new Error('Mail submission failed'), { uncertain: !rejected });
+    throw Object.assign(new Error('Mail submission failed'), {
+      uncertain: !rejected, statusCode: error?.statusCode,
+      responseCode: error?.responseCode, retryAfter: error?.retryAfter,
+    });
   }
 }
 
 function failed(error) {
-  if (error?.uncertain && getRequestContext()?.jobId) throw error;
+  if (getRequestContext()?.jobId) throw error;
   return false;
 }
 
