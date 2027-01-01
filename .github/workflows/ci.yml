@@ -1,0 +1,88 @@
+name: Store checks
+'on':
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Store regression and security
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      AUTH_TEST_PORT: '27869'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Scan current source for secrets and lint Actions
+        run: |
+          curl -fsSL --retry 2 https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz -o "$RUNNER_TEMP/gitleaks.tar.gz"
+          curl -fsSL --retry 2 https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz -o "$RUNNER_TEMP/actionlint.tar.gz"
+          (
+            cd "$RUNNER_TEMP"
+            echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  gitleaks.tar.gz" | sha256sum -c -
+            echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  actionlint.tar.gz" | sha256sum -c -
+            tar -xzf gitleaks.tar.gz gitleaks
+            tar -xzf actionlint.tar.gz actionlint
+          )
+          "$RUNNER_TEMP/gitleaks" dir --redact=100 --no-banner .
+          "$RUNNER_TEMP/actionlint"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Install locked dependencies and audit
+        run: |
+          for project in backend frontend; do
+            npm --prefix "$project" ci --ignore-scripts --no-audit --no-fund
+            npm --prefix "$project" audit --audit-level=high
+          done
+      - name: Release safety tests
+        run: node --test ops/*.test.mjs
+      - name: Start disposable replica set and backend image
+        run: |
+          docker compose config --quiet
+          docker compose up --build --wait --wait-timeout 150
+          docker compose exec -T api node -e "if (process.getuid() === 0 || require('node:fs').existsSync('.env')) process.exit(1)"
+          node ops/smoke.mjs local
+      - name: Backend unit, integration, coverage and performance
+        run: |
+          npm --prefix backend run test:coverage
+          npm --prefix backend run test:performance
+      - name: Frontend regression
+        run: npm --prefix frontend test
+      - name: Frontend production build
+        env:
+          VERCEL: '1'
+          VITE_API_URL: https://mvp-project-814z.onrender.com/api
+        run: npm --prefix frontend run build
+      - name: Remove disposable stack
+        if: always()
+        run: docker compose down -v
+
+  codeql:
+    name: CodeQL JavaScript
+    if: vars.ENABLE_CODEQL == 'true'
+    permissions:
+      contents: read
+      security-events: write
+      actions: read
+      packages: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+        with:
+          languages: javascript-typescript
+          build-mode: none
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
