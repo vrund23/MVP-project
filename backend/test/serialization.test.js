@@ -21,10 +21,11 @@ const notes = {
 };
 const address = {
   recipientName: 'Zoë', recipientPhone: '00123456789', street: '1A, Cake St',
-  city: 'Mumbai', pincode: '001234',
+  city: 'Mumbai', pincode: '411001',
 };
 function checkout() {
   return {
+    deliveryQuote: { itemsPaise: 44000, feePaise: 5000 },
     items: [{ productId, variantId: 'v1', quantity: 2 }],
     fulfillment: {
       deliveryDate: '2096-02-29T10:00:00+05:30', timeSlot: 'morning_10_13',
@@ -40,6 +41,9 @@ before(async () => {
   process.env.RAZORPAY_KEY_ID = 'fixture';
   process.env.RAZORPAY_KEY_SECRET = randomBytes(32).toString('hex');
   tokens = mockAccounts(mock);
+  mock.method(require('../models/DeliverySettings'), 'findById', () => ({
+    lean: async () => ({ zones: [{ enabled: true, pincodes: ['411001'], feePaise: 5000, minimumPaise: 0, freeFromPaise: null }] }),
+  }));
   mock.method(notification, 'dispatchOrderConfirmationAlerts', () => {});
   mock.method(require('../models/Job'), 'insertMany', async () => []);
   mock.method(Order.db, 'transaction', async fn => fn({}));

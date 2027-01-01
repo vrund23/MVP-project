@@ -96,6 +96,7 @@ function mount(path, router) {
 mount("/api/products", productRoutes);
 mount("/api/auth", authRoutes);
 mount("/api/orders", orderRoutes);
+mount("/api/delivery", require("./routes/deliveryRoutes"));
 mount("/api/payments", paymentRoutes);
 mount("/api/upload", uploadRoutes);
 

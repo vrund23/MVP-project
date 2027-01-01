@@ -161,3 +161,54 @@ responses, runs 48 catalog reads at concurrency 6 and eight simulated checkouts
 at concurrency 4, verifies stock and job delivery, then drops its own database.
 Compare repeated runs on the same machine. The small repeated fixtures compress
 well and the results do not predict live throughput or external provider latency.
+
+## Self-managed delivery by PIN code
+
+### Initial setup
+
+Deploy the backend and matching storefront together. No new environment
+variables or paid Maps account are needed. Each database starts with no
+delivery zones. Until the owner saves an enabled zone, customers can choose
+free pickup. Previously placed orders retain their saved fees and totals.
+
+1. Sign in as the owner and open **Delivery zones**.
+2. Choose **Add zone**. Name the area and enter its six-digit Indian PIN codes,
+   separated by commas or spaces. Give each PIN to one zone only.
+3. Enter the fee in rupees. An empty minimum means zero. An empty free delivery
+   threshold keeps the regular fee for every qualifying order. Thresholds
+   include equality and apply to the item subtotal before the fee.
+4. Select **Enabled** and **Save zones**. To pause an area, clear Enabled and
+   save. The editor saves all zones together. Removing the last active zone
+   and saving leaves only pickup.
+5. Use a serviceable and an unsupported PIN at checkout to verify the fee
+   and the pickup alternative without placing an order.
+
+On delivery orders, **Directions in Google Maps** opens the street, city,
+PIN and country after an owner click. The link omits the recipient name and
+phone fields. Serviceability is determined by PIN membership. Check the street
+and city before dispatch because PIN membership alone cannot verify an address.
+
+### API contract
+
+All three operations require a signed-in account and return private,
+non-cacheable responses. Monetary amounts in these endpoints are integer
+paise. The existing order pricing fields remain in rupees.
+
+- Owner `GET /api/delivery/zones` returns `data.revision` and `data.zones`.
+- Owner `PUT /api/delivery/zones` replaces the list atomically. Send the
+  revision last read and a zones array. Each entry includes `name`, `enabled`,
+  `pincodes` (strings), `feePaise`, `minimumPaise`, and `freeFromPaise`
+  (nullable). Duplicate PINs, including paused entries, are rejected. A stale
+  revision returns 409. Reload before editing again. The 10 KB JSON limit applies.
+- `POST /api/delivery/quote` accepts `pincode` and the same `items` as checkout.
+  The backend reads product prices and stock. The result contains `itemsPaise`,
+  `feePaise` and `freeFromPaise`. No stock is reserved. Unsupported PINs and
+  orders below the minimum return 422.
+
+For delivery, include the previewed `itemsPaise` and `feePaise` in a top-level
+`deliveryQuote` object on `POST /api/orders`. Checkout rechecks fees in the
+stock transaction. A missing or mismatched preview returns 409. Refresh the
+quote and let the shopper approve the new total. Reuse the original idempotency
+key for an uncertain response with unchanged customer choices. A committed
+order replays at its original price even if the owner subsequently pauses the
+zone. Pickup needs no quote.

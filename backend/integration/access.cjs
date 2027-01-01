@@ -81,10 +81,11 @@ test('authorization and atomic order changes with local MongoDB', async t => {
   const readStock = async () => (await Product.findById(product._id)).variants[0].stock;
   const place = async (paymentMethod, method = 'pickup') => (await request('/orders', buyer.token, {
     items: [{ productId: product.id, variantId: variant.variantId, quantity: 1 }], paymentMethod,
+    deliveryQuote: method === 'delivery' ? { itemsPaise: Math.round(variant.price * 100), feePaise: 5000 } : undefined,
     fulfillment: {
       method, timeSlot: 'morning_10_13', deliveryDate: '2099-06-15',
       shippingAddress: method === 'delivery' ? {
-        recipientName: 'Buyer', recipientPhone: '0123456789', street: 'Test Lane', city: 'Pune', pincode: '001234',
+        recipientName: 'Buyer', recipientPhone: '0123456789', street: 'Test Lane', city: 'Pune', pincode: '411001',
       } : undefined,
     },
   }, 201)).data._id;
@@ -164,6 +165,9 @@ test('authorization and atomic order changes with local MongoDB', async t => {
   assert.equal(cancellationEmails.calls[0].arguments[1].orderStatus, 'cancelled');
   // Start the separate COD scenarios with a fresh checkout quota.
   await require('../middleware/rateLimiter').checkoutLimiter.resetKey('127.0.0.1');
+  await request('/delivery/zones', owner.token, { revision: 0, zones: [{
+    name: 'Local', pincodes: ['411001'], enabled: true, feePaise: 5000, minimumPaise: 0, freeFromPaise: null,
+  }] }, 200, 'PUT');
   const cod = await place('cod', 'delivery');
   await begin(cod, buyer, 409);
   const confirmed = await status(cod, { orderStatus: 'confirmed' });

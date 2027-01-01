@@ -13,12 +13,13 @@ const id = 'abcd0123456789abcdef0123';
 const item = { productId: id, variantId: 'first', quantity: 2 };
 const address = {
   recipientName: '  Zoë  ', recipientPhone: '+91 98765 43210', street: ' 12, Park Lane ',
-  city: ' Pune ', pincode: '001234',
+  city: ' Pune ', pincode: '411001',
 };
 const delivery = {
   method: 'delivery', timeSlot: 'morning_10_13', deliveryDate: '2099-06-12', shippingAddress: address,
 };
-const checkout = (overrides = {}) => ({ items: [item], fulfillment: delivery, ...overrides });
+const checkout = (overrides = {}) => ({ items: [item], fulfillment: delivery,
+  deliveryQuote: { feePaise: 5000, itemsPaise: 115 * (overrides.items?.[0]?.quantity ?? 2) }, ...overrides });
 let server, base, tokens, product, reads, writes, save, transaction, alerts, gateway;
 
 before(async () => {
@@ -26,6 +27,9 @@ before(async () => {
   process.env.RAZORPAY_KEY_ID = 'fixture';
   process.env.RAZORPAY_KEY_SECRET = randomBytes(32).toString('hex');
   tokens = mockAccounts(mock);
+  mock.method(require('../models/DeliverySettings'), 'findById', () => ({
+    lean: async () => ({ zones: [{ enabled: true, pincodes: ['411001'], feePaise: 5000, minimumPaise: 0, freeFromPaise: null }] }),
+  }));
   gateway = mock.method(require('../config/razorpay').orders, 'create', async () => ({}));
   alerts = mock.method(require('../services/notificationService'), 'dispatchOrderConfirmationAlerts', () => {});
   reads = mock.method(Product, 'findById', async () => product);

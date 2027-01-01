@@ -8,6 +8,7 @@ const Order = require("../models/Order");
 const Product = require("../models/Product");
 const User = require("../models/User");
 const ServiceError = require("./ServiceError");
+const delivery = require("./deliveryService");
 const notifications = require("./notificationService");
 const razorpay = require("../config/razorpay");
 const { checkout: onlineCheckout } = require("./reliability");
@@ -18,9 +19,7 @@ const orderStatuses = Order.schema.path("orderStatus").enumValues;
 const paymentMethods = Order.schema.path("payment.method").enumValues;
 const paymentStatuses = Order.schema.path("payment.status").enumValues;
 
-function readCheckout(input) {
-  const { items, customizations = {}, fulfillment, paymentMethod = "cod" } = input;
-
+function readItems(items) {
   if (!Array.isArray(items) || items.length === 0) {
     throw new ServiceError(400, "Your cart is empty. Please add items to checkout.");
   }
@@ -38,6 +37,13 @@ function readCheckout(input) {
     lines.add(key);
   }
 
+  return items.map(item => ({
+    productId: item.productId.toLowerCase(), variantId: item.variantId.trim(), quantity: item.quantity,
+  }));
+}
+
+function readCheckout(input) {
+  const { items, customizations = {}, fulfillment, paymentMethod = "cod" } = input;
   if (!isObject(fulfillment)) throw new ServiceError(400, "Provide fulfillment details.");
   const { method = "delivery", timeSlot, shippingAddress = {} } = fulfillment;
   if (!["delivery", "pickup"].includes(method) ||
@@ -66,18 +72,14 @@ function readCheckout(input) {
     throw new ServiceError(400, "Provide a valid delivery date or an ISO timestamp with a time zone.");
   }
   return {
-    items: items.map(item => ({
-      productId: item.productId.toLowerCase(), variantId: item.variantId.trim(), quantity: item.quantity,
-    })),
+    items: readItems(items),
     customizations: Object.fromEntries(noteFields.map(key => [key, customizations[key]?.trim() || ""])),
     paymentMethod,
     fulfillment: { method, timeSlot, shippingAddress: address, deliveryDate: requestedDate },
   };
 }
 
-async function priceCart(items, fulfillment, paymentMethod) {
-  const { method, timeSlot, deliveryDate } = fulfillment;
-  const slotStart = bakeryMidnight(deliveryDate) + slotHours[timeSlot] * HOUR;
+async function priceItems(items) {
   let itemsPaise = 0;
   let maxLeadTimeHours = 0;
   const validatedSnapshots = [];
@@ -125,26 +127,36 @@ async function priceCart(items, fulfillment, paymentMethod) {
     });
   }
 
-  const checkLeadTime = () => {
+  if (!Number.isSafeInteger(itemsPaise) || toPaise(itemsPaise / 100) !== itemsPaise) {
+    throw new ServiceError(400, "Order total is invalid.");
+  }
+  return { products, snapshots: validatedSnapshots, maxLeadTimeHours, itemsPaise };
+}
+
+async function quoteDelivery({ pincode, items }) {
+  if (!delivery.validPin(pincode)) throw new ServiceError(400, "Enter a valid six-digit Indian PIN code.");
+  const { itemsPaise } = await priceItems(readItems(items));
+  return delivery.quote(pincode, itemsPaise);
+}
+
+function leadTimeCheck({ timeSlot, deliveryDate }, maxLeadTimeHours) {
+  const slotStart = bakeryMidnight(deliveryDate) + slotHours[timeSlot] * HOUR;
+  return () => {
     if (slotStart < Date.now() + maxLeadTimeHours * HOUR) {
       throw new ServiceError(400, maxLeadTimeHours
         ? `Choose a later slot. Preparation requires ${maxLeadTimeHours} hour(s) before the slot starts.`
         : "That slot has already started. Please choose a later one.");
     }
   };
-  checkLeadTime();
+}
 
-  const deliveryFee = method === "pickup" ? 0 : 50;
-  const totalPaise = itemsPaise + deliveryFee * 100;
+function pricingFor(itemsPaise, feePaise, paymentMethod) {
+  const totalPaise = itemsPaise + feePaise;
   if (!Number.isSafeInteger(totalPaise) || toPaise(totalPaise / 100) !== totalPaise ||
       (paymentMethod !== "cod" && totalPaise === 0)) {
     throw new ServiceError(400, "Order total is invalid for the selected payment method.");
   }
-  return {
-    products, checkLeadTime,
-    snapshots: validatedSnapshots,
-    pricing: { itemsTotal: itemsPaise / 100, deliveryFee, totalAmount: totalPaise / 100 },
-  };
+  return { itemsTotal: itemsPaise / 100, deliveryFee: feePaise / 100, totalAmount: totalPaise / 100 };
 }
 
 async function createOrder(customer, input, checkoutKey) {
@@ -153,7 +165,7 @@ async function createOrder(customer, input, checkoutKey) {
     throw new ServiceError(400, "Invalid Idempotency-Key.");
   }
   const checkout = readCheckout(input);
-  if (!checkoutKey) return placeOrder(customer, checkout);
+  if (!checkoutKey) return placeOrder(customer, checkout, input.deliveryQuote);
 
   // Only normalized customer choices identify the request. A price, stock or
   // availability change after commit must not prevent retrieving that order.
@@ -175,7 +187,7 @@ async function createOrder(customer, input, checkoutKey) {
   const existing = await replay();
   if (existing) return existing;
   try {
-    return await placeOrder(customer, checkout, { checkoutKey, checkoutFingerprint });
+    return await placeOrder(customer, checkout, input.deliveryQuote, { checkoutKey, checkoutFingerprint });
   } catch (error) {
     // A concurrent winner may have taken the last unit before this request
     // reaches the unique index. Read outside the aborted transaction.
@@ -187,29 +199,37 @@ async function createOrder(customer, input, checkoutKey) {
   }
 }
 
-async function placeOrder(customer, checkout, identity) {
+async function placeOrder(customer, checkout, expected, identity) {
   const { items, customizations, fulfillment, paymentMethod } = checkout;
   // A committed checkout can still be replayed while the gateway is disabled.
   if (paymentMethod !== "cod" && !razorpay) {
     throw new ServiceError(503, "Online payment is unavailable. Choose cash on delivery.");
   }
   if (paymentMethod !== "cod") onlineCheckout.check();
-  const { products, snapshots, pricing, checkLeadTime } = await priceCart(items, fulfillment, paymentMethod);
-  const order = new Order({
-    ...identity,
-    customer: customer.id,
-    items: snapshots,
-    customizations,
-    fulfillment,
-    pricing,
-    payment: { method: paymentMethod, status: "pending" },
-    orderStatus: "placed",
-  });
-  await order.validate();
+  const { products, snapshots, itemsPaise, maxLeadTimeHours } = await priceItems(items);
+  const checkLeadTime = leadTimeCheck(fulfillment, maxLeadTimeHours);
+  checkLeadTime();
+  const pickup = fulfillment.method === "pickup";
+  const pickupPricing = pickup ? pricingFor(itemsPaise, 0, paymentMethod) : null;
 
-  // Match the priced snapshot at reservation time, including same-price size edits.
-  // A conflict on any line rolls back the entire cart.
-  await Order.db.transaction(async session => {
+  // Quote amounts are a shopper's expectation, never the source of a charge.
+  // Read the current zone inside each transaction attempt, before reserving stock.
+  const order = await Order.db.transaction(async session => {
+    let pricing = pickupPricing;
+    if (!pickup) {
+      const rate = await delivery.quote(fulfillment.shippingAddress.pincode, itemsPaise, session);
+      if (!isObject(expected) || expected.feePaise !== rate.feePaise || expected.itemsPaise !== itemsPaise) {
+        throw new ServiceError(409, "Review the current item prices and delivery fee before placing your order.");
+      }
+      pricing = pricingFor(itemsPaise, rate.feePaise, paymentMethod);
+    }
+    const order = new Order({
+      ...identity, customer: customer.id, items: snapshots, customizations, fulfillment, pricing,
+      payment: { method: paymentMethod, status: "pending" }, orderStatus: "placed",
+    });
+    await order.validate();
+
+    // Any changed product or stock conflict rolls back the entire cart.
     for (const item of snapshots) {
       const lead = products.get(String(item.product)).leadTimeHours ?? 0;
       const result = await Product.updateOne(
@@ -236,6 +256,7 @@ async function placeOrder(customer, checkout, identity) {
     await order.save({ session });
     if (paymentMethod === "cod") await notifications.dispatchOrderConfirmationAlerts(session, order);
     else await notifications.dispatchPendingPayment(session, order);
+    return order;
   });
 
   return { order, replayed: false };
@@ -348,4 +369,4 @@ async function cancelOrder(id, actor, reason) {
   return actor.role === "owner" ? { ...updated.toObject(), customer } : updated;
 }
 
-module.exports = { createOrder, updateOrderStatus, cancelOrder };
+module.exports = { quoteDelivery, createOrder, updateOrderStatus, cancelOrder };
