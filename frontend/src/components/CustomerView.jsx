@@ -1,6 +1,7 @@
 import { Pages, Search, ProductImage } from './ListControls';
 import { useState, useEffect } from 'react';
 import api from '../api';
+import useDeliveryQuote from '../useDeliveryQuote';
 import { createCheckout, canPay } from '../checkout';
 import ConfirmAction from './ConfirmAction';
 
@@ -358,8 +359,13 @@ export default function CustomerView({ user }) {
 
   const itemsPaise = cart.reduce((sum, item) => sum + linePaise(item), 0);
   const itemsTotal = itemsPaise / 100;
-  const deliveryFee = fulfillMethod === 'delivery' ? 50 : 0;
-  const grandTotal  = (itemsPaise + deliveryFee * 100) / 100;
+  const delivery = fulfillMethod === 'delivery';
+  const { quote, refresh, message, retry } = useDeliveryQuote(
+    cart, pincode.trim(), delivery && activeTab === 'cart', itemsPaise,
+  );
+  const awaitingFee = delivery && !quote;
+  const feePaise = delivery ? quote?.feePaise : 0;
+  const grandTotal = awaitingFee ? null : (itemsPaise + feePaise) / 100;
   const cartCount   = cart.reduce((s, i) => s + i.quantity, 0);
 
   // ── Form reset helper ────────────────────────────────────────────────────────
@@ -373,6 +379,7 @@ export default function CustomerView({ user }) {
 
   // ── Build order payload ─────────────────────────────────────────────────────
   const buildOrderPayload = () => ({
+    ...(delivery ? { deliveryQuote: { itemsPaise, feePaise } } : {}),
     items: cart.map(item => ({
       productId: item.productId,
       variantId: item.variantId,
@@ -454,7 +461,7 @@ export default function CustomerView({ user }) {
   // ── Place order (COD or Online) ─────────────────────────────────────────────
   const handlePlaceOrder = async (e) => {
     e.preventDefault();
-    if (checkoutLoading || payingId) return;
+    if (checkoutLoading || payingId || awaitingFee) return;
     setCheckoutError('');
 
     if (cart.length === 0) { setCheckoutError('Your cart is empty.'); return; }
@@ -486,6 +493,7 @@ export default function CustomerView({ user }) {
         setPlacedOrder(saved);
       }
     } catch (err) {
+      if (delivery && [409, 422].includes(err.status)) refresh();
       setCheckoutError(err?.status ? err.message : 'Order status unknown. Check My Orders or submit the same cart again.');
     } finally {
       setCheckoutLoading(false);
@@ -739,8 +747,8 @@ export default function CustomerView({ user }) {
                     <div>
                       <label style={labelStyle}>Fulfillment Method</label>
                       <div style={{ display: 'flex', gap: 8 }}>
-                        <button type="button" onClick={() => setFulfillMethod('delivery')} style={pillToggleStyle(fulfillMethod === 'delivery')}>🚚 Delivery</button>
-                        <button type="button" onClick={() => setFulfillMethod('pickup')}   style={pillToggleStyle(fulfillMethod === 'pickup')}>🏪 Pickup</button>
+                        <button type="button" onClick={() => { setCheckoutError(''); setFulfillMethod('delivery'); }} style={pillToggleStyle(fulfillMethod === 'delivery')}>🚚 Delivery</button>
+                        <button type="button" onClick={() => { setCheckoutError(''); setFulfillMethod('pickup'); }}   style={pillToggleStyle(fulfillMethod === 'pickup')}>🏪 Pickup</button>
                       </div>
                     </div>
 
@@ -837,13 +845,23 @@ export default function CustomerView({ user }) {
                               <input type="text" value={city} onChange={e => setCity(e.target.value)} placeholder="City" required style={inputStyle} />
                             </div>
                             <div style={{ flex: 1 }}>
-                              <label style={labelStyle}>Pincode *</label>
-                              <input type="text" value={pincode} onChange={e => setPincode(e.target.value)} placeholder="6-digit" inputMode="numeric" required style={inputStyle} />
+                              <label htmlFor="delivery-pin" style={labelStyle}>PIN code *</label>
+                              <input id="delivery-pin" type="text" value={pincode} onChange={e => {
+                                setCheckoutError(''); setPincode(e.target.value);
+                              }} placeholder="6-digit" autoComplete="postal-code" inputMode="numeric" required style={inputStyle} />
                             </div>
                           </div>
                         </div>
                       </div>
                     )}
+
+                    {delivery && <div role="status" style={{ color: retry ? '#962B15' : C.dark, fontSize: 14,
+                      borderLeft: '3px solid ' + C.gold, paddingLeft: 10 }}>
+                      {message}
+                      {retry && <button type="button" onClick={refresh} style={{ ...historyButton(false), marginLeft: 8 }}>
+                        Check again
+                      </button>}
+                    </div>}
 
                     {/* Order summary */}
                     <div style={{ background: C.canvas, borderRadius: 10, padding: 16, borderTop: `1px solid ${C.border}`, paddingTop: 14 }}>
@@ -852,10 +870,10 @@ export default function CustomerView({ user }) {
                       </div>
                       <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, color: C.muted, marginBottom: 10 }}>
                         <span>Delivery Fee</span>
-                        <span>{fulfillMethod === 'pickup' ? 'Free' : `₹${deliveryFee}`}</span>
+                        <span>{awaitingFee ? '—' : feePaise === 0 ? 'Free' : `₹${feePaise / 100}`}</span>
                       </div>
                       <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 800, fontSize: 18, color: C.cta, borderTop: `1px solid ${C.border}`, paddingTop: 10 }}>
-                        <span>Total</span><span>₹{grandTotal}</span>
+                        <span>Total</span><span>{awaitingFee ? '—' : `₹${grandTotal}`}</span>
                       </div>
                     </div>
 
@@ -879,18 +897,19 @@ export default function CustomerView({ user }) {
                     {/* Submit */}
                     <button
                       type="submit"
-                      disabled={checkoutLoading}
+                      disabled={checkoutLoading || awaitingFee}
                       style={{
-                        background: checkoutLoading ? '#D0C8C0' : C.cta,
+                        background: checkoutLoading || awaitingFee ? '#D0C8C0' : C.cta,
                         color: '#fff', border: 'none', borderRadius: 12,
                         padding: '13px 0', fontWeight: 800, fontSize: 15,
-                        cursor: checkoutLoading ? 'not-allowed' : 'pointer',
+                        cursor: checkoutLoading || awaitingFee ? 'not-allowed' : 'pointer',
                         width: '100%', letterSpacing: 0.3,
                         transition: 'background 0.15s',
                       }}
                     >
                       {checkoutLoading
                         ? 'Processing…'
+                        : awaitingFee ? 'Check delivery to continue'
                         : paymentMethod === 'online_upi'
                           ? `Pay Online · ₹${grandTotal}`
                           : `Place Order · ₹${grandTotal}`}

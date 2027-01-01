@@ -1,6 +1,8 @@
 import { Pages, Search, ProductImage } from './ListControls';
 import { useState, useEffect, useRef } from 'react';
 import api from '../api';
+import DeliveryZones from './DeliveryZones';
+import { directionsUrl } from '../delivery';
 import { formFor, makeEmptyVariant, productPayload } from '../catalogForm';
 import ConfirmAction from './ConfirmAction';
 
@@ -213,6 +215,11 @@ function OrderCard({ order, onStatusAdvance, onCancel, updating, updateError }) 
           {fulfillment?.method === 'delivery' && addr && (
             <div style={{ marginTop: 2 }}>
               📍 {addr.recipientName} ({addr.recipientPhone}) — {addr.street}, {addr.city} {addr.pincode}
+              <div style={{ marginTop: 5 }}>
+                Delivery fee ₹{pricing?.deliveryFee ?? 0} ·{' '}
+                <a href={directionsUrl(addr)} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer"
+                  style={{ color: '#873E16', fontWeight: 700 }}>Directions in Google Maps ↗</a>
+              </div>
             </div>
           )}
         </div>
@@ -1447,6 +1454,7 @@ export default function OwnerView({ user }) {
     { id: 'orders',    label: '🚚 Live Orders' },
     { id: 'catalog',   label: '🍰 Catalog' },
     { id: 'customers', label: '👥 Customers' },
+    { id: 'delivery',  label: '📍 Delivery zones' },
   ];
 
   return (
@@ -1543,7 +1551,7 @@ export default function OwnerView({ user }) {
             {' '}<button type="button" onClick={() => setCheckJobs(n => n + 1)} style={catalogButton}>Refresh status</button>
           </div>
         )}
-        <OwnerSection key={tab} tab={tab} />
+        {tab === 'delivery' ? <DeliveryZones /> : <OwnerSection key={tab} tab={tab} />}
       </main>
     </div>
   );

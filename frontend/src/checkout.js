@@ -29,7 +29,9 @@ export function createCheckout(buyerId) {
 
   async function place(payload) {
     const lines = payload.items.map(item => JSON.stringify(item)).sort();
-    const body = JSON.stringify({ ...payload, items: lines });
+    // A refreshed fee must keep the same retry key after an uncertain response.
+    const { deliveryQuote, ...choices } = payload;
+    const body = JSON.stringify({ ...choices, items: lines });
     // Share the pending key even if two submits arrive before the digest finishes.
     if (attempt?.body !== body) attempt = { body, key: keyFor(body, storageKey) };
     const current = attempt;

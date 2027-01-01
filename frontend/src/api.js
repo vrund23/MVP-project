@@ -164,7 +164,26 @@ const qs = (params = {}) => {
 };
 
 // ─── API Surface ─────────────────────────────────────────────────────────────
+const zonesResult = res => handleResponse(res, data => Number.isSafeInteger(data?.revision) &&
+  Array.isArray(data.zones), 'Unable to confirm delivery zones.');
+
 export const api = {
+  getDeliveryZones: () => request(`${BASE_URL}/delivery/zones`, {
+    headers: noBodyAuthHeaders(), cache: 'no-store',
+  }).then(zonesResult),
+
+  saveDeliveryZones: payload => request(`${BASE_URL}/delivery/zones`, {
+    method: 'PUT', headers: authHeaders(), body: JSON.stringify(payload),
+  }).then(zonesResult),
+
+  deliveryQuote: payload => request(`${BASE_URL}/delivery/quote`, {
+    method: 'POST', headers: authHeaders(), body: JSON.stringify(payload),
+  }).then(res => handleResponse(res, data => Number.isSafeInteger(data?.itemsPaise) &&
+    data.itemsPaise >= 0 && Number.isSafeInteger(data.feePaise) && data.feePaise >= 0 &&
+    (data.freeFromPaise === null || Number.isSafeInteger(data.freeFromPaise)),
+    'Unable to check delivery.')),
+
+
   // ── Auth ──────────────────────────────────────────────────────────────────
   register: payload => signIn('/register', payload),
   login: payload => signIn('/login', payload),
