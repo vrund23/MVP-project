@@ -106,3 +106,58 @@ the saved order ID. If the payment window returned a payment but verification
 failed, use **Retry verification** in the same view to submit the signed result
 again. The signature is held only in memory. If the page was reloaded after a
 debit and the payment still shows as pending, contact the store before paying again.
+
+## Catalog and owner pages
+
+Deploy the backend first and the matching storefront immediately afterwards.
+Older clients can display only the first page when talking to the new API.
+Refresh existing browser tabs once both builds are ready.
+
+All list routes below accept positive integer `page` and `limit` values. They
+default to page 1 and 20 rows with a maximum of 50 rows. The storefront requests
+12 products per page. The response includes `data`, `count` on this page, `total`
+matching rows, `page`, `limit` and `pages`. Empty results have zero pages.
+Changing a filter should reset the page to 1.
+
+| GET endpoint | Scope and filters |
+| --- | --- |
+| `/api/products` | Visible products only. Use `category`, `subcategory`, `badge` and literal title `search`. |
+| `/api/products/owner/catalog` | Owner only. Same filters, including hidden products in the results. |
+| `/api/orders` | Owner only. Filter by `status`, fulfillment `date` in India, or `search` for an item title, 8-digit order suffix or full 24-digit hexadecimal ID. |
+| `/api/orders/customers` | Owner only. Customers with orders, sorted by net paid spend including paid COD, then customer ID. |
+
+On owner orders, `summary=counts` returns status counts and the total across
+statuses for the current search and date. `summary=dashboard&limit=5` adds
+the full catalog size and online revenue in paise, with compact recent orders.
+Revenue and customer spend exclude unpaid and cancelled orders and subtract
+recorded refunds. Page and summary queries run independently, so refresh
+after a concurrent write. Public catalog ETags save response bytes on unchanged
+pages. Each revalidation still reads MongoDB to reflect current inventory.
+
+## Performance checks
+
+An authenticated owner can read `GET /api/orders/performance`. The response
+is private and reports process uptime, cumulative CPU milliseconds, resident
+memory in bytes, and how many milliseconds the oldest queued job is overdue.
+A disabled provider can leave a job queued. Check worker configuration before
+interpreting delay as overload.
+
+Metrics are per process and reset on restart. Counts and failures cover the
+process lifetime. Timing percentiles cover the most recent 256 observations per
+label. HTTP failures count 5xx responses and interrupted requests. Database
+timings cover the named list operations including population and counts.
+Compare two snapshots over a known interval to measure changes in CPU use.
+
+With a disposable local MongoDB replica set running, set `AUTH_TEST_PORT` to
+its numeric port and run this command from the project root.
+
+```sh
+npm --prefix backend run test:performance
+```
+
+The test starts a loopback API and uses a randomly named database on
+127.0.0.1. It mocks email and payment providers, checks gzip, Brotli and 304
+responses, runs 48 catalog reads at concurrency 6 and eight simulated checkouts
+at concurrency 4, verifies stock and job delivery, then drops its own database.
+Compare repeated runs on the same machine. The small repeated fixtures compress
+well and the results do not predict live throughput or external provider latency.

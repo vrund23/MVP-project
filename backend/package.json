@@ -19,6 +19,7 @@
     "db:migrate": "node maintenance/cli.js migrate",
     "data:seed": "node seeder.js",
     "test": "node --require ./test-support/environment.cjs --test-timeout=60000 --test \"test/*.test.js\"",
+    "test:performance": "node --require ./test-support/environment.cjs --test --test-timeout=60000 test-support/performance.cjs",
     "test:integration": "node --require ./test-support/environment.cjs --test-timeout=60000 --test \"integration/*.cjs\"",
     "test:coverage": "node --require ./test-support/environment.cjs --test-timeout=60000 --experimental-test-coverage --test-coverage-exclude=\"test/**\" --test-coverage-exclude=\"test-support/**\" --test-coverage-exclude=\"integration/**\" --test \"test/*.test.js\" \"integration/*.cjs\""
   },

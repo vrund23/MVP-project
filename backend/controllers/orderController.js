@@ -1,8 +1,12 @@
 const { parseDeliveryDate } = require("../serialization");
 const { DAY, bakeryMidnight } = require("../validation");
+const { Types } = require("mongoose");
 const Order = require("../models/Order");
 const Job = require("../models/Job");
 const orderService = require("../services/orderService");
+const { pagination, pageResult, literal } = require("../pagination");
+const reports = require("../services/orderReports");
+const { snapshot, timed } = require("../services/performance");
 const orderStatuses = Order.schema.path("orderStatus").enumValues;
 
 function badRequest(res, message) {
@@ -28,20 +32,13 @@ exports.createOrder = async (req, res) => {
 // @route   GET /api/orders/my-orders
 // @access  Private (Customer)
 exports.getMyOrders = async (req, res) => {
-  const { page: rawPage = "1", limit: rawLimit = "20" } = req.query;
-  const page = Number(rawPage);
-  const limit = Number(rawLimit);
-  const skip = (page - 1) * limit;
-  if (![rawPage, rawLimit].every(value => typeof value === "string" && /^[1-9]\d*$/.test(value)) ||
-      !Number.isSafeInteger(page) || limit > 50 || !Number.isSafeInteger(skip)) {
-    return badRequest(res, "Use a positive whole page number and a limit from 1 to 50.");
-  }
+  const { page, limit, skip } = pagination(req.query);
   const filter = { customer: req.user.id };
 
-  const [orders, total] = await Promise.all([
+  const [orders, total] = await timed("orderHistoryDb", () => Promise.all([
     Order.find(filter).sort({ createdAt: -1, _id: -1 }).skip(skip).limit(limit).lean(),
     Order.countDocuments(filter),
-  ]);
+  ]));
 
   const pages = Math.ceil(total / limit);
   const pageUrl = number => `/api/orders/my-orders?page=${number}&limit=${limit}`;
@@ -50,15 +47,7 @@ exports.getMyOrders = async (req, res) => {
   if (page < pages) links.next = pageUrl(page + 1);
   if (links.prev || links.next) res.links(links);
 
-  res.status(200).json({
-    success: true,
-    count: orders.length,
-    total,
-    page,
-    limit,
-    pages,
-    data: orders,
-  });
+  res.json(pageResult({ page, limit }, orders, total));
 };
 
 // @desc    Get single order details by ID
@@ -98,7 +87,11 @@ exports.getOrderById = async (req, res) => {
 // @route   GET /api/orders
 // @access  Private/Owner
 exports.getAllOrders = async (req, res) => {
-  const { status, date } = req.query;
+  const page = pagination(req.query);
+  const { status, date, search, summary } = req.query;
+  if (summary !== undefined && !["dashboard", "counts"].includes(summary)) {
+    return badRequest(res, "Choose dashboard or counts.");
+  }
   const filter = {};
   if (status !== undefined) {
     if (!orderStatuses.includes(status)) return badRequest(res, "Specify one valid order status.");
@@ -113,16 +106,38 @@ exports.getAllOrders = async (req, res) => {
     filter["fulfillment.deliveryDate"] = { $gte: new Date(start), $lt: new Date(start + DAY) };
   }
 
-  const orders = await Order.find(filter)
-    .populate("customer", "name email phone")
-    .sort({ createdAt: -1, _id: -1 })
-    .lean();
+  if (search !== undefined) {
+    if (!search.trim() || search.length > 100 || search.includes("\0")) {
+      return badRequest(res, "Enter an order number or item title up to 100 characters.");
+    }
+    const number = /^#?([0-9a-f]{8}|[0-9a-f]{24})$/i.exec(search.trim());
+    if (number?.[1].length === 24) filter._id = new Types.ObjectId(number[1]);
+    else if (number) filter.$expr = { $regexMatch: { input: { $toString: "$_id" }, regex: number[1].toLowerCase() + "$" } };
+    else filter["items.title"] = { $regex: literal(search), $options: "i" };
+  }
+  // Counts cover every status for this search, even while viewing a filtered page.
+  const { orderStatus, ...scope } = filter;
+  const dashboard = summary === "dashboard";
+  const fields = dashboard ? "customer orderStatus pricing.totalAmount createdAt items.title" : null;
+  const [orders, totals] = await timed("ownerOrdersDb", () => Promise.all([
+    Order.find(filter, fields).populate("customer", dashboard ? "name" : "name email phone")
+      .sort({ createdAt: -1, _id: -1 }).skip(page.skip).limit(page.limit).lean(),
+    summary ? reports.summary(scope, dashboard) : Order.countDocuments(filter),
+  ]));
+  const total = !summary ? totals : orderStatus ? totals.statusCounts[orderStatus] ?? 0 : totals.totalOrders;
+  res.json({ ...pageResult(page, orders, total), summary: summary ? totals : undefined });
+};
 
-  res.status(200).json({
-    success: true,
-    count: orders.length,
-    data: orders,
-  });
+exports.getCustomers = async (req, res) => {
+  const page = pagination(req.query);
+  res.json(await timed("customerReportDb", () => reports.customers(page)));
+};
+
+exports.performanceReport = async (_req, res) => {
+  const oldest = await Job.findOne({ state: "queued" }).sort({ dueAt: 1, _id: 1 }).select("dueAt").lean();
+  res.json({ success: true, data: {
+    ...snapshot(), queueDelayMs: oldest ? Math.max(0, Date.now() - oldest.dueAt.getTime()) : 0,
+  } });
 };
 
 exports.updateOrderStatus = async (req, res) => {

@@ -26,7 +26,11 @@ app.use((req, res, next) => {
   res.set("Cache-Control", "no-store");
   next();
 });
-app.use(compression()); // Gzip/Brotli response compression
+// Compress substantial responses, excluding tokens, MFA setup and recovery secrets.
+app.use(compression({
+  threshold: 1024,
+  filter: (req, res) => req.context.basePath !== "/api/auth" && compression.filter(req, res),
+}));
 
 app.use(
   cors({

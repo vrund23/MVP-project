@@ -4,6 +4,7 @@ const { AsyncLocalStorage } = require('node:async_hooks');
 const { randomUUID } = require('node:crypto');
 const { performance } = require('node:perf_hooks');
 
+const { record } = require('../services/performance');
 const logger = require('../logger');
 
 const storage = new AsyncLocalStorage();
@@ -47,6 +48,10 @@ function requestContext(req, res, next) {
       status: res.headersSent ? res.statusCode : null,
       code: res.locals.failureCode,
     };
+    const failed = !res.writableFinished || res.statusCode >= 500;
+    record('http', fields.durationMs, failed);
+    if (req.method === 'POST' && fields.route === '/api/orders/') record('checkout', fields.durationMs, failed);
+    if (res.statusCode === 304) record('revalidated', fields.durationMs);
     if (!res.writableFinished) logger.error('API request interrupted', fields);
     else if (res.statusCode >= 500) logger.error('API request failed', fields);
     else if (res.statusCode >= 400) logger.warn('API request rejected', fields);

@@ -73,6 +73,8 @@ test('each business route selects its intended controller and enforces its role'
     ['GET', '/orders/my-orders?page=1', 'getMyOrders', 'customer'],
     ['GET', `/orders/${id}`, 'getOrderById', 'customer'],
     ['GET', '/orders', 'getAllOrders', 'owner'],
+    ['GET', '/orders/customers', 'getCustomers', 'owner'],
+    ['GET', '/orders/performance', 'performanceReport', 'owner'],
     ['GET', '/orders/jobs/summary', 'jobSummary', 'owner'],
     ['PATCH', `/orders/${id}`, 'updateOrderStatus', 'owner'],
     ['PUT', `/orders/${id}/cancellation`, 'cancelOrder', 'customer'],

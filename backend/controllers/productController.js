@@ -3,6 +3,9 @@ const productService = require("../services/productService");
 const { textFields } = require("../serialization");
 const { toPaise } = require("../money");
 
+const { pagination, pageResult, literal } = require("../pagination");
+const { timed } = require("../services/performance");
+
 const categories = Product.schema.path("category").enumValues;
 const dietaryTags = Product.schema.path("dietaryTags").getEmbeddedSchemaType().enumValues;
 
@@ -17,22 +20,19 @@ function sendCatalog(res, payload) {
   return res.set("Cache-Control", publicCache).status(200).json(payload);
 }
 
-// Treat punctuation in catalog filters as literal text.
-function escapeFilter(value) {
-  return value.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-exports.getProducts = async (req, res) => {
+async function listProducts(req, res, owner) {
+  const page = pagination(req.query);
   const query = req.query;
   const { category, subcategory, badge, search } = query;
   for (const key of ["category", "subcategory", "badge", "search"]) {
     const value = query[key];
     if (value === undefined) continue;
+    if (value.length > 120) return res.status(400).json({ success: false, message: "Filter values must be at most 120 characters." });
     if (typeof value !== "string" || !value.trim() || value.includes("\0")) {
       return res.status(400).json({ success: false, message: `Specify one nonempty ${key} value.` });
     }
   }
-  const filter = { isAvailable: true };
+  const filter = owner ? {} : { isAvailable: true };
 
   if (category) {
     filter.category = category.toLowerCase().trim();
@@ -42,30 +42,31 @@ exports.getProducts = async (req, res) => {
   }
   if (subcategory) {
     // Keep the display case saved by the owner and match the complete label.
-    filter.subcategory = { $regex: "^" + escapeFilter(subcategory) + "$", $options: "i" };
+    filter.subcategory = { $regex: "^" + literal(subcategory) + "$", $options: "i" };
   }
   if (badge) {
     filter.badge = badge.trim();
   }
   if (search) {
-    filter.title = { $regex: escapeFilter(search), $options: "i" };
+    filter.title = { $regex: literal(search), $options: "i" };
   }
 
-  const products = await Product.find(filter).select('title category subcategory badge description dietaryTags leadTimeHours isAvailable shelfLife variants').sort({ createdAt: -1, _id: -1 }).lean();
-
-  sendCatalog(res, {
-    success: true,
-    count: products.length,
-    data: products,
+  const payload = await timed(owner ? "ownerCatalogDb" : "catalogDb", async () => {
+    const fields = owner ? null : "title category subcategory badge description dietaryTags leadTimeHours isAvailable shelfLife variants";
+    const products = await Product.find(filter, fields, {
+      sort: { createdAt: -1, _id: -1 }, skip: page.skip, limit: page.limit,
+    }).lean();
+    // A short first or nonempty final page gives the exact count without another query.
+    const total = products.length < page.limit && (products.length || !page.skip)
+      ? page.skip + products.length : await Product.countDocuments(filter);
+    return pageResult(page, products, total);
   });
-};
+  return owner ? res.set("Cache-Control", "no-store").json(payload) : sendCatalog(res, payload);
+}
 
-// Only the authenticated owner route can include hidden products. Never use
-// the public response helper or accept a visibility override on the public list.
-exports.getOwnerProducts = async (_req, res) => {
-  const products = await Product.find({}).sort({ createdAt: -1, _id: -1 }).lean();
-  res.set("Cache-Control", "no-store").json({ success: true, count: products.length, data: products });
-};
+// Visibility is selected by the authenticated route, never by a query field.
+exports.getProducts = (req, res) => listProducts(req, res, false);
+exports.getOwnerProducts = (req, res) => listProducts(req, res, true);
 
 exports.getOwnerProductById = async (req, res) => {
   const product = await Product.findById(req.params.id).lean();
