@@ -9,49 +9,58 @@ const env = {
   GITHUB_REF: 'refs/heads/main', GITHUB_REPOSITORY: 'example/store', GITHUB_SHA: sha,
   MAIN_SHA: sha, APPROVED_SHA: sha, RENDER_API_KEY: 'mock', STAGING_ID: 'srv-test', PRODUCTION_ID: 'srv-prod',
 };
+const hook = id => 'https://api.render.com/deploy/' + id + '?key=mock';
 const instant = async () => {};
 
 function harness(opts = {}) {
   const posts = [];
   const probes = [];
-  const api = async (path, commit) => {
-    const [id, route, deployId] = path.split('/');
+  const request = async (url, options) => {
+    assert.equal(options.redirect, 'error');
+    if (options.method === 'POST') {
+      posts.push({ url, headers: options.headers, body: options.body });
+      if (opts.disconnect) throw new Error('timeout ' + url);
+      return Response.json(opts.payload ?? { deploy: { id: 'dep-next' } }, { status: opts.http ?? 200 });
+    }
+    assert.equal(options.method, 'GET');
+    assert.equal(options.headers.Authorization, 'Bearer mock');
+    const prefix = 'https://api.render.com/v1/services/';
+    assert.ok(url.startsWith(prefix) && !url.includes('key='));
+    if (opts.denied) return new Response(null, { status: 403 });
+    const [id, route, deployId] = url.slice(prefix.length).split('/');
     const stage = id === env.STAGING_ID ? 'staging' : 'production';
-    if (!route) return {
+    if (!route) return Response.json({
       id, repo: 'https://github.com/example/store', branch: 'main', rootDir: 'backend',
       autoDeployTrigger: 'off', serviceDetails: { url: origins[stage], healthCheckPath: '/api/ready' },
       ...opts.service,
-    };
-    if (commit) {
-      posts.push({ path, commit });
-      if (opts.disconnect) throw new Error('timeout');
-      return { id: 'dep-next' };
-    }
-    if (deployId) return { id: deployId, status: opts.status ?? 'live' };
+    });
+    if (deployId) return Response.json({ id: deployId, status: opts.status ?? 'live' });
     assert.equal(route, 'deploys?status=live&limit=2');
-    const started = posts.some(p => p.path === id + '/deploys');
+    const started = posts.some(p => new URL(p.url).pathname === '/deploy/' + id);
     const current = started ? opts.after ?? sha : opts[stage] ?? old;
-    return [{ deploy: { status: 'live', id: started ? 'dep-next' : 'dep-old', commit: { id: current } } }];
+    return Response.json([{ deploy: { status: 'live', id: started ? 'dep-next' : 'dep-old', commit: { id: current } } }]);
   };
   const probe = async name => {
     probes.push(name);
     if (opts.fail === name) throw new Error('unhealthy');
   };
-  const run = (name, overrides) => release(name, { ...env, ...overrides }, api, probe, instant);
+  const run = (name, overrides) => release(name, {
+    ...env, RENDER_DEPLOY_HOOK_URL: hook(name === 'production' ? env.PRODUCTION_ID : env.STAGING_ID), ...overrides,
+  }, request, probe, instant);
   return { posts, probes, run };
 }
 
 test('staging posts exactly the tested commit and checks it after becoming live', async () => {
   const h = harness();
   await h.run('staging');
-  assert.deepEqual(h.posts, [{ path: 'srv-test/deploys', commit: sha }]);
+  assert.deepEqual(h.posts, [{ url: hook('srv-test') + '&ref=' + sha, headers: undefined, body: undefined }]);
   assert.deepEqual(h.probes, ['staging']);
 });
 
 test('production checks staging again before releasing the same revision', async () => {
   const h = harness({ staging: sha });
   await h.run('production');
-  assert.deepEqual(h.posts, [{ path: 'srv-prod/deploys', commit: sha }]);
+  assert.deepEqual(h.posts, [{ url: hook('srv-prod') + '&ref=' + sha, headers: undefined, body: undefined }]);
   assert.deepEqual(h.probes, ['staging', 'production']);
 });
 
@@ -82,6 +91,36 @@ test('ambiguous, failed, stalled or replaced deployments stop without replaying 
     await assert.rejects(h.run('staging'));
     assert.equal(h.posts.length, 1);
     assert.equal(h.probes.length, 0);
+  }
+});
+
+test('missing, malformed, redirected or cross-service hooks fail before a POST', async () => {
+  const valid = hook(env.STAGING_ID);
+  for (const value of [undefined, '', hook(env.PRODUCTION_ID), valid.replace('https:', 'http:'),
+    valid.replace('render.com', 'render.com.invalid'), valid.replace('mock', ''), valid + '&ref=' + old,
+    valid + '#fragment', valid + '&key=second', valid.replace('api.', 'user@api.')]) {
+    const h = harness();
+    await assert.rejects(h.run('staging', { RENDER_DEPLOY_HOOK_URL: value }), /RENDER_DEPLOY_HOOK_URL/);
+    assert.equal(h.posts.length, 0);
+  }
+  const h = harness({ staging: sha });
+  await assert.rejects(h.run('production', { RENDER_DEPLOY_HOOK_URL: valid }), /RENDER_DEPLOY_HOOK_URL/);
+  assert.equal(h.posts.length, 0);
+});
+
+test('read-only access must work before any deploy', async () => {
+  const h = harness({ denied: true });
+  await assert.rejects(h.run('staging'), /403/);
+  assert.equal(h.posts.length, 0);
+});
+
+test('queued, redirected, malformed and failed hooks never retry, leak the URL or pass smoke', async () => {
+  for (const options of [{ http: 202 }, { http: 307 }, { http: 404 }, { payload: { id: 'dep-wrong' } },
+    { payload: { deploy: { id: '../bad' } } }, { disconnect: true }]) {
+    const h = harness(options);
+    await assert.rejects(h.run('staging'), error => !/key=|mock|api\.render\.com/.test(error.stack));
+    assert.equal(h.posts.length, 1);
+    assert.deepEqual(h.probes, []);
   }
 });
 

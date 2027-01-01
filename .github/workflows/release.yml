@@ -47,6 +47,7 @@ jobs:
       - name: Release verified SHA and run read-only smoke checks
         env:
           STAGING_ID: ${{ vars.RENDER_STAGING_ID }}
+          RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
           RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
         run: node ops/release.mjs staging
 
@@ -55,7 +56,7 @@ jobs:
     if: inputs.production_sha == github.sha && vars.ENABLE_PRODUCTION_RELEASES == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 22
-    environment: production
+    environment: render-production
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -76,5 +77,6 @@ jobs:
           STAGING_ID: ${{ vars.RENDER_STAGING_ID }}
           PRODUCTION_ID: ${{ vars.RENDER_PRODUCTION_ID }}
           APPROVED_SHA: ${{ inputs.production_sha }}
+          RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
           RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
         run: node ops/release.mjs production
