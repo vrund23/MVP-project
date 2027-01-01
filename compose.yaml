@@ -1,7 +1,7 @@
 # Disposable development stack only. Never pass an Atlas URI or provider secrets.
 services:
   mongo:
-    image: mongo:8.0
+    image: mongo:9.0
     command: ["mongod", "--replSet", "rs0", "--bind_ip_all"]
     ports:
       - "127.0.0.1:27869:27017"
