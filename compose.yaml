@@ -1,0 +1,47 @@
+# Disposable development stack only. Never pass an Atlas URI or provider secrets.
+services:
+  mongo:
+    image: mongo:8.0
+    command: ["mongod", "--replSet", "rs0", "--bind_ip_all"]
+    ports:
+      - "127.0.0.1:27869:27017"
+    healthcheck:
+      test:
+        - CMD
+        - mongosh
+        - --quiet
+        - --eval
+        - |
+          const hello = db.hello();
+          if (!hello.setName) {
+            try { rs.initiate({_id:"rs0",members:[{_id:0,host:"mongo:27017"}]}); }
+            catch (err) { if (err.code !== 23) throw err; }
+          }
+          quit(hello.setName === "rs0" && hello.isWritablePrimary ? 0 : 1);
+      interval: 5s
+      timeout: 8s
+      retries: 18
+      start_period: 10s
+  api:
+    build: ./backend
+    depends_on:
+      mongo:
+        condition: service_healthy
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    ports:
+      - "127.0.0.1:5000:5000"
+    environment:
+      NODE_ENV: development
+      MONGODB_URI: mongodb://mongo:27017/mchocolates_local?replicaSet=rs0
+    # Local-only random keys expire with the process. No owner signup or third-party access.
+    command:
+      - node
+      - -e
+      - |
+        const key = () => require('node:crypto').randomBytes(32).toString('hex');
+        process.env.JWT_SECRET = key();
+        process.env.MFA_ENCRYPTION_KEY = key();
+        require('./server');

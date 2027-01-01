@@ -53,7 +53,7 @@ test('one record per response excludes tokens, headers, raw URLs, identifiers an
   const fakeId = 'abcdef0123456789abcdef12';
   const supplied = randomUUID();
   const headers = {
-    'X-Request-ID': supplied, 'Idempotency-Key': 'private-marker-123',
+    'X-Request-ID': supplied, 'Idempotency-Key': randomUUID(),
     Authorization: 'Bearer private-marker', Cookie: 'token=private-marker',
   };
   const cases = [
@@ -80,7 +80,7 @@ test('one record per response excludes tokens, headers, raw URLs, identifiers an
     assert.ok(Number.isInteger(row.durationMs) && row.durationMs >= 0);
   }
   assert.equal(records().length, cases.length);
-  for (const value of [fakeId, supplied]) assert.ok(!JSON.stringify(records()).includes(value));
+  for (const value of [fakeId, supplied, headers['Idempotency-Key']]) assert.ok(!JSON.stringify(records()).includes(value));
 });
 
 test('only successful sign-in logs the verified role and neither outcome logs credentials', async t => {
