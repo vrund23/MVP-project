@@ -182,8 +182,8 @@ export const api = {
     request(`${BASE_URL}/products${qs(params)}`, { cache: 'no-cache' }).then(handleResponse),
 
   // The storefront always uses the public, visible-only catalog.
-  getOwnerProducts: () =>
-    request(`${BASE_URL}/products/owner/catalog`, {
+  getOwnerProducts: (params = {}) =>
+    request(`${BASE_URL}/products/owner/catalog${qs(params)}`, {
       headers: noBodyAuthHeaders(),
       cache: 'no-store',
     }).then(handleResponse),
@@ -244,7 +244,12 @@ export const api = {
     request(`${BASE_URL}/orders/jobs/summary`, { headers: noBodyAuthHeaders() })
       .then(res => handleResponse(res, data => Number.isSafeInteger(data?.failed) && data.failed >= 0)),
 
-  // GET /api/orders?status=&date=  (owner only)
+  getCustomers: (params = {}) =>
+    request(`${BASE_URL}/orders/customers${qs(params)}`, {
+      headers: noBodyAuthHeaders(), cache: 'no-store',
+    }).then(res => handleResponse(res, Array.isArray)),
+
+  // GET /api/orders?status=&date=&search=&page=&limit=&summary=  (owner only)
   // Returns { success, count, data: Order[] } — customer is populated
   getAllOrders: (params = {}) =>
     request(`${BASE_URL}/orders${qs(params)}`, {

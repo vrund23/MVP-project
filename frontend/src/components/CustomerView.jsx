@@ -1,3 +1,4 @@
+import { Pages, Search, ProductImage } from './ListControls';
 import { useState, useEffect } from 'react';
 import api from '../api';
 import { createCheckout, canPay } from '../checkout';
@@ -55,7 +56,7 @@ function fmtOrderId(id) {
 }
 
 // ─── ProductCard ──────────────────────────────────────────────────────────────
-function ProductCard({ product, onAddToCart }) {
+function ProductCard({ product, onAddToCart, priority }) {
   const [selIdx, setSelIdx] = useState(0);
   const variant = product.variants[selIdx] || product.variants[0];
   const outOfStock = !variant || variant.stock < 1;
@@ -72,9 +73,9 @@ function ProductCard({ product, onAddToCart }) {
       transition: 'box-shadow 0.2s',
     }}>
       {/* Image */}
-      <div style={{ position: 'relative', height: 220, width: '100%', overflow: 'hidden', backgroundColor: '#F3ECE3', flexShrink: 0 }}>
+      <div style={{ position: 'relative', aspectRatio: '4 / 3', width: '100%', overflow: 'hidden', backgroundColor: '#F3ECE3', flexShrink: 0 }}>
         {variant?.imageUrl ? (
-          <img
+          <ProductImage priority={priority}
             src={variant.imageUrl}
             alt={product.title}
             style={{ width: '100%', height: '100%', objectFit: 'cover', objectPosition: 'center', display: 'block' }}
@@ -212,7 +213,17 @@ function CheckoutSuccess({ order, onViewOrders }) {
 
 // ─── Main Component ───────────────────────────────────────────────────────────
 export default function CustomerView({ user }) {
-  const [activeTab, setActiveTab] = useState('cakes');
+  const [activeTab, selectTab] = useState('cakes');
+  const [productPage, setProductPage] = useState(1);
+  const [productPages, setProductPages] = useState(1);
+  const [search, setSearch] = useState('');
+  const setActiveTab = tab => {
+    if (tab !== activeTab) {
+      setProductPage(1);
+      setSearch('');
+      selectTab(tab);
+    }
+  };
 
   // Products
   const [products, setProducts]     = useState([]);
@@ -259,21 +270,24 @@ export default function CustomerView({ user }) {
     setProdLoading(true);
     setProdError('');
     setProducts([]);
-    api.getProducts({ category: activeTab })
+    api.getProducts({ category: activeTab, search, page: productPage, limit: 12 })
       .then(res => {
         if (!current) return;
         if (!res?.success || !Array.isArray(res.data) ||
             !res.data.every(p => p?._id && Array.isArray(p.variants) && p.variants.every(v => v?.variantId))) {
           throw new Error('Unable to load products.');
         }
-        setProducts(res.data);
+        const pages = Math.max(1, res.pages || 1);
+        setProductPages(pages);
+        if (productPage > pages) setProductPage(pages);
+        else setProducts(res.data);
       })
       .catch(err => {
         if (current) setProdError(err.message || 'Unable to load products.');
       })
       .finally(() => { if (current) setProdLoading(false); });
     return () => { current = false; };
-  }, [activeTab, prodRetry]);
+  }, [activeTab, prodRetry, search, productPage]);
 
   // ── Fetch orders ────────────────────────────────────────────────────────────
   useEffect(() => {
@@ -586,6 +600,8 @@ export default function CustomerView({ user }) {
               {categoryEmoji[activeTab]} {activeTab.charAt(0).toUpperCase() + activeTab.slice(1)}
             </h2>
 
+            <Search key={activeTab + ':' + search} label="Search this category" value={search}
+              onSearch={value => { setSearch(value); setProductPage(1); }} />
             {prodLoading && (
               <div style={{ textAlign: 'center', padding: 60, color: C.muted, fontSize: 16 }}>
                 Loading delicious treats…
@@ -604,19 +620,19 @@ export default function CustomerView({ user }) {
             {!prodLoading && !prodError && products.length === 0 && (
               <div style={{ textAlign: 'center', padding: 80, color: C.muted }}>
                 <div style={{ fontSize: 48, marginBottom: 12 }}>{categoryEmoji[activeTab]}</div>
-                <div style={{ fontSize: 16, fontWeight: 600 }}>No products available right now.</div>
-                <div style={{ fontSize: 13, marginTop: 6 }}>Check back soon!</div>
+                <div style={{ fontSize: 16, fontWeight: 600 }}>{search ? 'No matching products.' : 'No products available right now.'}</div>
+                <div style={{ fontSize: 13, marginTop: 6 }}>{search ? 'Try another search or clear the filter.' : 'Check back soon!'}</div>
               </div>
             )}
 
             {!prodLoading && !prodError && products.length > 0 && (
               <div style={{
                 display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))',
+                gridTemplateColumns: 'repeat(auto-fill, minmax(min(280px, 100%), 1fr))',
                 gap: 24,
               }}>
-                {products.map(product => (
-                  <ProductCard
+                {products.map((product, index) => (
+                  <ProductCard priority={index === 0}
                     key={product._id}
                     product={product}
                     onAddToCart={handleAddToCart}
@@ -624,6 +640,8 @@ export default function CustomerView({ user }) {
                 ))}
               </div>
             )}
+            {!prodLoading && !prodError && <Pages label="Storefront pages" page={productPage}
+              pages={productPages} onPage={setProductPage} />}
           </div>
         )}
 
@@ -651,7 +669,7 @@ export default function CustomerView({ user }) {
             )}
 
             {cart.length > 0 && (
-              <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1.4fr) minmax(0,1fr)', gap: 28, alignItems: 'start' }}>
+              <div className="checkout-grid">
 
                 {/* Left — Cart Items */}
                 <div style={{ background: C.cardBg, borderRadius: 16, border: `1px solid ${C.border}`, overflow: 'hidden' }}>
@@ -662,14 +680,14 @@ export default function CustomerView({ user }) {
                     <div
                       key={`${item.productId}-${item.variantId}`}
                       style={{
-                        display: 'flex', gap: 14, alignItems: 'center',
+                        display: 'flex', flexWrap: 'wrap', gap: 14, alignItems: 'center',
                         padding: '14px 20px',
                         borderBottom: idx < cart.length - 1 ? `1px solid ${C.border}` : 'none',
                       }}
                     >
                       {/* Thumbnail */}
                       {item.imageUrl ? (
-                        <img src={item.imageUrl} alt={item.title}
+                        <ProductImage thumbnail src={item.imageUrl} alt={item.title}
                           style={{ width: 60, height: 60, borderRadius: 8, objectFit: 'cover', flexShrink: 0 }} />
                       ) : (
                         <div style={{ width: 60, height: 60, borderRadius: 8, background: '#F3EDE5', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 28, flexShrink: 0 }}>
@@ -678,7 +696,7 @@ export default function CustomerView({ user }) {
                       )}
 
                       {/* Info */}
-                      <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ flex: '1 1 140px', minWidth: 0, overflowWrap: 'anywhere' }}>
                         <div style={{ fontWeight: 700, fontSize: 14, color: C.dark, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{item.title}</div>
                         <div style={{ fontSize: 12, color: C.muted }}>{item.variantLabel} · {item.weight}</div>
                         <div style={{ fontSize: 13, color: C.cta, fontWeight: 700, marginTop: 2 }}>₹{item.price}</div>

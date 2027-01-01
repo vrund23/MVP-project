@@ -28,3 +28,16 @@ input, select, textarea {
   font-family: inherit;
   font-size: 14px;
 }
+
+.checkout-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  gap: 28px;
+  align-items: start;
+}
+
+@media (max-width: 880px) {
+  .checkout-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

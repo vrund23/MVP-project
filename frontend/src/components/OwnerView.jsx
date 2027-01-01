@@ -1,3 +1,4 @@
+import { Pages, Search, ProductImage } from './ListControls';
 import { useState, useEffect, useRef } from 'react';
 import api from '../api';
 import { formFor, makeEmptyVariant, productPayload } from '../catalogForm';
@@ -70,11 +71,6 @@ function formatDate(iso) {
   return new Date(iso).toLocaleDateString('en-IN', {
     timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric',
   });
-}
-
-function netPaidPaise(order) {
-  if (order.payment?.status !== 'paid' || order.orderStatus === 'cancelled') return 0;
-  return Math.round((order.pricing?.totalAmount || 0) * 100) - (order.payment.refundedPaise || 0);
 }
 
 function formatRupees(amount) {
@@ -338,26 +334,11 @@ function OrderCard({ order, onStatusAdvance, onCancel, updating, updateError }) 
 
 // ─── Tab: Dashboard ───────────────────────────────────────────────────────────
 
-function DashboardTab({ orders, products, loading }) {
-  if (loading) {
-    return (
-      <div style={{ textAlign: 'center', padding: 60, color: COLORS.muted, fontSize: 16 }}>
-        Loading…
-      </div>
-    );
-  }
-
-  const totalOrders = orders.length;
-  const awaitingCount = orders.filter(o => o.orderStatus === 'placed' || o.orderStatus === 'confirmed').length;
-  const inKitchenCount = orders.filter(o => o.orderStatus === 'in_kitchen').length;
-  const catalogCount = products.length;
-  const onlineRevenue = orders
-    .filter(o => o.payment?.method !== 'cod')
-    .reduce((sum, o) => sum + netPaidPaise(o), 0) / 100;
-
-  const recentOrders = [...orders]
-    .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
-    .slice(0, 5);
+function DashboardTab({ orders: recentOrders, summary }) {
+  const { totalOrders, catalogCount, statusCounts, onlinePaise } = summary;
+  const awaitingCount = (statusCounts.placed || 0) + (statusCounts.confirmed || 0);
+  const inKitchenCount = statusCounts.in_kitchen || 0;
+  const onlineRevenue = onlinePaise / 100;
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 28 }}>
@@ -430,9 +411,9 @@ function DashboardTab({ orders, products, loading }) {
 
 // ─── Tab: Live Orders ─────────────────────────────────────────────────────────
 
-function LiveOrdersTab({ orders, setOrders, loading, reload }) {
+function LiveOrdersTab({ orders, summary, statusFilter, setStatusFilter, loading, reload }) {
   const [cancelling, setCancelling] = useState(null);
-  const [statusFilter, setStatusFilter] = useState('all');
+  const { statusCounts = {}, totalOrders } = summary || {};
   const [updates, setUpdates] = useState({});
   const active = useRef(true);
   useEffect(() => {
@@ -440,24 +421,14 @@ function LiveOrdersTab({ orders, setOrders, loading, reload }) {
     return () => { active.current = false; };
   }, []);
 
-  const statusCounts = STATUS_SEQUENCE.reduce((acc, s) => {
-    acc[s] = orders.filter(o => o.orderStatus === s).length;
-    return acc;
-  }, {});
-  statusCounts['cancelled'] = orders.filter(o => o.orderStatus === 'cancelled').length;
-
-  const filtered = statusFilter === 'all'
-    ? orders
-    : orders.filter(o => o.orderStatus === statusFilter);
-
   const handleAdvance = async (order, nextStatus) => {
     const id = order._id;
     setUpdates(prev => ({ ...prev, [id]: { pending: true } }));
     try {
-      const { data } = await api.updateOrderStatus(id, nextStatus);
+      await api.updateOrderStatus(id, nextStatus);
       // A late response from another tab must not replace a newer order list.
       if (!active.current) return;
-      setOrders(prev => prev.map(row => row._id === id ? data : row));
+      reload();
       setUpdates(prev => ({ ...prev, [id]: null }));
     } catch (error) {
       setUpdates(prev => ({ ...prev, [id]: { error: error.message || 'Unable to confirm the update.' } }));
@@ -465,8 +436,8 @@ function LiveOrdersTab({ orders, setOrders, loading, reload }) {
   };
 
   const handleCancel = async reason => {
-    const { data } = await api.cancelOrder(cancelling._id, reason || 'Cancelled by owner');
-    setOrders(prev => prev.map(order => order._id === cancelling._id ? data : order));
+    await api.cancelOrder(cancelling._id, reason || 'Cancelled by owner');
+    if (active.current) reload();
   };
 
   const allStatuses = [...STATUS_SEQUENCE, 'cancelled'];
@@ -511,7 +482,7 @@ function LiveOrdersTab({ orders, setOrders, loading, reload }) {
             outline: 'none',
           }}
         >
-          <option value="all">All Orders ({orders.length})</option>
+          <option value="all">All Orders ({totalOrders})</option>
           {allStatuses.map(s => (
             <option key={s} value={s}>
               {STATUS_LABELS[s]} ({statusCounts[s] || 0})
@@ -520,7 +491,7 @@ function LiveOrdersTab({ orders, setOrders, loading, reload }) {
         </select>
       </div>
 
-      {filtered.length === 0 ? (
+      {orders.length === 0 ? (
         <div style={{
           background: COLORS.card,
           border: `1px solid ${COLORS.border}`,
@@ -533,9 +504,7 @@ function LiveOrdersTab({ orders, setOrders, loading, reload }) {
           📭 No orders {statusFilter !== 'all' ? `with status "${STATUS_LABELS[statusFilter]}"` : ''}.
         </div>
       ) : (
-        filtered
-          .slice()
-          .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
+        orders
           .map(order => (
             <OrderCard
               key={order._id}
@@ -559,7 +528,7 @@ const catalogButton = {
   fontSize: 13, cursor: 'pointer', whiteSpace: 'nowrap',
 };
 
-function CatalogTab({ products, setProducts, loading, reload }) {
+function CatalogTab({ products, setProducts, loading, reload, search, reset }) {
   const [editing, setEditing] = useState(null);
   const [visibilityTarget, setVisibilityTarget] = useState(null);
   const [productForm, setProductForm] = useState(null);
@@ -664,8 +633,9 @@ function CatalogTab({ products, setProducts, loading, reload }) {
         ? await api.updateProduct(editing._id, payload)
         : await api.createProduct(payload);
       if (!response?.success || !response.data?._id) throw new Error('Unable to save the product.');
-      if (editing) replaceRow(response.data);
-      else setProducts(prev => [response.data, ...prev]);
+      if (!editing) reset();
+      else if (search) reload();
+      else replaceRow(response.data);
       setFormSuccess(editing ? 'Product updated.' : 'Product added.');
       closeForm();
     } catch (err) {
@@ -1101,7 +1071,7 @@ function CatalogTab({ products, setProducts, loading, reload }) {
                               background: '#F3ECE3',
                               flexShrink: 0,
                             }}>
-                              <img
+                              <ProductImage thumbnail
                                 src={variant.imageUrl}
                                 alt="Preview"
                                 style={{ width: '100%', height: '100%', objectFit: 'cover', objectPosition: 'center', display: 'block' }}
@@ -1187,7 +1157,7 @@ function CatalogTab({ products, setProducts, loading, reload }) {
       }}>
         {products.length === 0 ? (
           <div style={{ padding: 60, textAlign: 'center', color: COLORS.muted, fontSize: 15 }}>
-            🍰 No products yet. Add your first product above.
+            {search ? 'No matching products.' : '🍰 No products yet. Add your first product above.'}
           </div>
         ) : (
           <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 14 }}>
@@ -1306,28 +1276,7 @@ function CatalogTab({ products, setProducts, loading, reload }) {
 
 // ─── Tab: Customers ───────────────────────────────────────────────────────────
 
-function CustomersTab({ orders, loading }) {
-  const customers = Object.values(
-    orders.reduce((map, ord) => {
-      const c = ord.customer;
-      if (!c || !c._id) return map;
-      if (!map[c._id]) {
-        map[c._id] = { ...c, orderCount: 0, totalSpend: 0 };
-      }
-      map[c._id].orderCount += 1;
-      map[c._id].totalSpend += netPaidPaise(ord) / 100;
-      return map;
-    }, {})
-  );
-
-  if (loading) {
-    return (
-      <div style={{ textAlign: 'center', padding: 60, color: COLORS.muted, fontSize: 16 }}>
-        Loading…
-      </div>
-    );
-  }
-
+function CustomersTab({ customers }) {
   return (
     <div>
       <h3 style={{ margin: '0 0 18px', color: COLORS.dark, fontSize: 18, fontWeight: 700 }}>
@@ -1337,7 +1286,7 @@ function CustomersTab({ orders, loading }) {
         background: COLORS.card,
         border: `1px solid ${COLORS.border}`,
         borderRadius: 12,
-        overflow: 'hidden',
+        overflowX: 'auto',
       }}>
         {customers.length === 0 ? (
           <div style={{ padding: 60, textAlign: 'center', color: COLORS.muted, fontSize: 15 }}>
@@ -1364,9 +1313,7 @@ function CustomersTab({ orders, loading }) {
               </tr>
             </thead>
             <tbody>
-              {customers
-                .sort((a, b) => b.totalSpend - a.totalSpend)
-                .map((customer, idx) => (
+              {customers.map((customer, idx) => (
                 <tr key={customer._id} style={{
                   borderBottom: idx < customers.length - 1 ? `1px solid ${COLORS.border}` : 'none',
                 }}>
@@ -1419,26 +1366,68 @@ const inputStyle = {
 
 // ─── Main OwnerView Component ─────────────────────────────────────────────────
 
+// A tab owns its query. Discard late requests after a page, filter, or tab change.
+const firstPage = { page: 1, status: 'all', search: '' };
+
+function OwnerSection({ tab }) {
+  const [query, setQuery] = useState(firstPage);
+  const [result, setResult] = useState(null);
+  const [error, setError] = useState('');
+  const { page, status, search } = query;
+  const reload = () => setQuery(prev => ({ ...prev }));
+  const loading = result?.query !== query;
+  const catalog = tab === 'catalog';
+  const orders = tab === 'orders';
+
+  useEffect(() => {
+    let current = true;
+    setError('');
+    async function load() {
+      const params = { page, limit: 20, search };
+      const res = catalog ? await api.getOwnerProducts(params)
+        : tab === 'customers' ? await api.getCustomers(params)
+        : orders ? await api.getAllOrders({ ...params, status: status === 'all' ? '' : status, summary: 'counts' })
+        : await api.getAllOrders({ limit: 5, summary: 'dashboard' });
+      if (!current) return;
+      if (!res?.success || !Array.isArray(res.data) || !Number.isSafeInteger(res.pages) ||
+          (catalog && !res.data.every(p => p?._id && Array.isArray(p.variants) && p.variants.every(v => v?.variantId))) ||
+          ((orders || tab === 'dashboard') && !res.summary?.statusCounts)) {
+        throw new Error('Unable to load the latest store data.');
+      }
+      const last = Math.max(1, res.pages);
+      if (page > last) setQuery({ ...query, page: last });
+      else setResult({ query, data: res.data, pages: last, summary: res.summary });
+    }
+    load().catch(err => { if (current) setError(err.message || 'Unable to load store data.'); });
+    return () => { current = false; };
+  }, [query, tab, catalog, orders, page, status, search]);
+
+  if (error) return <div role="alert" style={{ color: COLORS.dark }}>
+    {error} <button onClick={reload} style={catalogButton}>{catalog ? 'Retry catalog' : 'Retry orders'}</button>
+  </div>;
+
+  return <>
+    {(catalog || orders) && <Search key={search} value={search}
+      label={catalog ? 'Search product titles' : 'Order number or item title'}
+      onSearch={value => setQuery({ ...query, page: 1, search: value })} />}
+    {catalog && <CatalogTab products={result?.data} search={search} reload={reload} loading={loading}
+      reset={() => setQuery({ ...firstPage })}
+      setProducts={update => setResult(prev => ({ ...prev, data: update(prev.data) }))} />}
+    {orders && <LiveOrdersTab orders={result?.data} summary={result?.summary} reload={reload} loading={loading}
+      statusFilter={status} setStatusFilter={value => setQuery({ ...query, page: 1, status: value })} />}
+    {!catalog && !orders && (loading ? <p>Loading…</p> : tab === 'customers'
+      ? <CustomersTab customers={result.data} />
+      : <DashboardTab orders={result.data} summary={result.summary} />)}
+    {!loading && tab !== 'dashboard' && <Pages label="Owner pages" page={page} pages={result.pages}
+      onPage={value => setQuery({ ...query, page: value })} />}
+  </>;
+}
+
 export default function OwnerView({ user }) {
   const [tab, setTab] = useState('dashboard');
 
-  // Shared data
-  const [orders, setOrders] = useState([]);
-  const [products, setProducts] = useState([]);
-
-  // Loading states per resource
-  const [ordersLoading, setOrdersLoading] = useState(true);
-  const [productsLoading, setProductsLoading] = useState(true);
-
-  const [ordersError, setOrdersError] = useState('');
   const [failedJobs, setFailedJobs] = useState(null);
   const [checkJobs, setCheckJobs] = useState(0);
-  const [ordersRefresh, setOrdersRefresh] = useState(0);
-  const reloadOrders = () => setOrdersRefresh(n => n + 1);
-  const [catalogError, setCatalogError] = useState('');
-  const [catalogRefresh, setCatalogRefresh] = useState(0);
-  const reloadCatalog = () => setCatalogRefresh(n => n + 1);
-
   useEffect(() => {
     if (tab !== 'dashboard') return;
     let current = true;
@@ -1452,36 +1441,6 @@ export default function OwnerView({ user }) {
       window.removeEventListener('focus', refresh);
     };
   }, [tab, checkJobs]);
-
-  useEffect(() => {
-    if (tab === 'catalog') return;
-    let current = true;
-    setOrdersLoading(true);
-    setOrdersError('');
-    api.getAllOrders()
-      .then(({ data }) => { if (current) setOrders(data); })
-      .catch(err => { if (current) setOrdersError(err.message || 'Unable to load orders.'); })
-      .finally(() => { if (current) setOrdersLoading(false); });
-    return () => { current = false; };
-  }, [tab, ordersRefresh]);
-
-  useEffect(() => {
-    if (tab !== 'dashboard' && tab !== 'catalog') return;
-    let current = true;
-    setProductsLoading(true);
-    setCatalogError('');
-    api.getOwnerProducts()
-      .then(res => {
-        if (!res?.success || !Array.isArray(res.data) ||
-            !res.data.every(p => p?._id && Array.isArray(p.variants) && p.variants.every(v => v?.variantId))) {
-          throw new Error('Unable to load the catalog.');
-        }
-        if (current) setProducts(res.data);
-      })
-      .catch(err => { if (current) setCatalogError(err.message || 'Unable to load the catalog.'); })
-      .finally(() => { if (current) setProductsLoading(false); });
-    return () => { current = false; };
-  }, [tab, catalogRefresh]);
 
   const NAV_ITEMS = [
     { id: 'dashboard', label: '📊 Dashboard' },
@@ -1584,45 +1543,7 @@ export default function OwnerView({ user }) {
             {' '}<button type="button" onClick={() => setCheckJobs(n => n + 1)} style={catalogButton}>Refresh status</button>
           </div>
         )}
-        {catalogError && (tab === 'catalog' || tab === 'dashboard') && (
-          <div role="alert" style={{ color: COLORS.dark, marginBottom: 16 }}>
-            {catalogError} <button onClick={reloadCatalog} style={catalogButton}>Retry catalog</button>
-          </div>
-        )}
-        {ordersError && tab !== 'catalog' && (
-          <div role="alert" style={{ color: COLORS.dark, marginBottom: 16, overflowWrap: 'anywhere' }}>
-            {ordersError} <button onClick={reloadOrders} style={catalogButton}>Retry orders</button>
-          </div>
-        )}
-        {tab === 'dashboard' && !catalogError && !ordersError && (
-          <DashboardTab
-            orders={orders}
-            products={products}
-            loading={ordersLoading || productsLoading}
-          />
-        )}
-        {tab === 'orders' && !ordersError && (
-          <LiveOrdersTab
-            reload={reloadOrders}
-            orders={orders}
-            setOrders={setOrders}
-            loading={ordersLoading}
-          />
-        )}
-        {tab === 'catalog' && !catalogError && (
-          <CatalogTab
-            reload={reloadCatalog}
-            products={products}
-            setProducts={setProducts}
-            loading={productsLoading}
-          />
-        )}
-        {tab === 'customers' && !ordersError && (
-          <CustomersTab
-            orders={orders}
-            loading={ordersLoading}
-          />
-        )}
+        <OwnerSection key={tab} tab={tab} />
       </main>
     </div>
   );
