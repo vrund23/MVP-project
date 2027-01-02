@@ -65,8 +65,7 @@ export default function DeliveryZones() {
   const activePins = new Set(rows.filter(row => row.enabled)
     .flatMap(row => row.pincodes.split(/[,\s]+/).filter(pin => /^[1-9]\d{5}$/.test(pin))));
   return (
-    <section style={{ maxWidth: 870, color: '#2B1E16' }}>
-      <h2>Delivery zones</h2>
+    <section className="delivery" style={{ maxWidth: 870, color: '#2B1E16' }}>
       <p style={{ margin: '8px 0 18px' }}>Group PIN codes that share a fee. Customers can always choose free pickup.</p>
       {confirm && <ConfirmAction title={confirm.title} action={confirm.action}
         onDismiss={() => setConfirm(null)} onConfirm={confirm.run}>{confirm.message}</ConfirmAction>}

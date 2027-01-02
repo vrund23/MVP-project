@@ -1,3 +1,4 @@
+import { Search as Magnifier, ImageOff } from 'lucide-react';
 import { useState } from 'react';
 import { imageSources } from '../productImages';
 
@@ -9,13 +10,13 @@ const row = { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10, 
 
 export function Search({ label, value, onSearch }) {
   return (
-    <form role="search" style={row} onSubmit={event => {
+    <form role="search" className="search" onSubmit={event => {
       event.preventDefault();
       onSearch(event.currentTarget.elements.query.value.trim());
     }}>
       <input type="search" aria-label={label} placeholder={label} maxLength={100} name="query"
-        defaultValue={value} style={{ ...control, background: '#fff', cursor: 'text', minWidth: 0, width: 265, maxWidth: '100%' }} />
-      <button style={{ ...control, background: '#2B1E16', color: '#FAF7F2' }}>Search</button>
+        defaultValue={value} />
+      <button type="submit" aria-label="Search"><Magnifier size={18} /></button>
       {value && <button type="button" style={control} onClick={() => onSearch('')}>Clear</button>}
     </form>
   );
@@ -38,7 +39,10 @@ export function Pages({ label, page, pages, onPage }) {
 
 export function ProductImage({ src, thumbnail, priority, ...props }) {
   const [failed, setFailed] = useState(null);
+  const [unavailable, setUnavailable] = useState(null);
   const sources = failed === src ? { src } : imageSources(src, thumbnail);
+  if (unavailable === src) return <span className="missing-image" role="img" aria-label={props.alt + ' — image unavailable'}
+    style={thumbnail ? { width:60, height:60 } : undefined}><ImageOff size={thumbnail ? 22 : 32} /></span>;
   return <img {...props} {...sources} decoding="async" loading={priority ? 'eager' : 'lazy'}
-    onError={sources.srcSet ? () => setFailed(src) : undefined} />;
+    onError={() => sources.srcSet ? setFailed(src) : setUnavailable(src)} />;
 }

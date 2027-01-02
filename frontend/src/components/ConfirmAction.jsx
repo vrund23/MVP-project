@@ -37,8 +37,8 @@ export default function ConfirmAction({ title, action, children, allowReason, on
       onClick={event => { if (event.target === dialog.current && !busy) onDismiss(); }}
       style={{ margin: 'auto', padding: 0, width: 'min(420px, 92vw)', border: 0, borderRadius: 14,
         background: '#FAF7F2', color: '#2B1E16', boxShadow: '0 12px 80px #2B1E1655' }}>
-      <div style={{ padding: 24, borderTop: '4px solid #D4AF37' }}>
-        <h2 id="action-title" style={{ fontSize: 21, margin: 0 }}>{title}</h2>
+      <div style={{ padding: 28, borderTop: '4px solid #D4AF37' }}>
+        <h2 id="action-title" className="dialog-title">{title}</h2>
         <p style={{ marginTop: 10, marginBottom: 14 }}>{children}</p>
         {allowReason && <label>Reason (optional)
           <textarea value={reason} onChange={e => setReason(e.target.value)} disabled={busy}
@@ -48,7 +48,7 @@ export default function ConfirmAction({ title, action, children, allowReason, on
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 20, flexWrap: 'wrap' }}>
           <button type="button" disabled={busy} onClick={onDismiss} style={button}>Back</button>
           <button type="button" disabled={busy} onClick={confirm}
-            style={{ ...button, background: '#2B1E16', color: '#FAF7F2', borderColor: '#C86A28' }}>
+            style={{ ...button, background: '#A64B18', color: '#FAF7F2', borderColor: '#A64B18' }}>
             {busy ? 'Please wait…' : action}
           </button>
         </div>

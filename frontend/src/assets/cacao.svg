@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 330 310" fill="none" stroke="#995529" stroke-width="1.25" stroke-linecap="round">
+  <defs>
+    <g id="leaf">
+      <path d="M0 0Q-41 0-59-22T-133-51C-92-60-52-67-21-45Q4-24 0 0Z"/>
+      <path d="M0 0Q-47-49-127-51M-9-9Q-9-24-22-45M-19-17Q-22-31-41-54M-32-26Q-38-43-60-57M-51-36Q-60-49-79-56M-74-44Q-87-53-99-54M-9-9Q-24-5-41-11M-19-17Q-34-12-54-18M-32-26Q-50-20-72-32M-51-36Q-67-31-87-41M-74-44Q-89-42-101-45"/>
+      <path stroke-width=".7" d="M-11-15Q-12-24-17-34M-14-15Q-15-25-21-37M-22-22Q-27-38-37-47M-27-24Q-32-39-42-48M-36-29L-49-45M-44-34L-57-46M-56-39L-66-48M-12-7L-25-7M-24-14Q-34-11-45-16M-41-24L-56-26M-48-26L-63-30M-60-34L-74-36"/>
+    </g>
+    <g id="pod">
+      <path d="M0 0C-27-3-42 38-35 68C-30 93-9 125 0 134C8 120 44 90 39 42C36 10 18-2 0 0Z" fill="#faf7f2"/>
+      <path d="M0 0C-47 24-23 108 0 134C-10 111-17 23 0 0C31 19 15 108 0 134C27 101 50 12 0 0ZM0 0C-36 19-17 105 0 134C-3 99 11 27 0 0C35 15 23 95 0 134"/>
+      <path stroke-width=".8" d="M-14 12Q-26 27-26 45M-22 15Q-34 28-31 54M-21 10Q-37 26-34 52M-12 22Q-21 40-18 71M-14 35Q-19 43-15 72M-4 14Q-10 36-8 75M0 15Q-5 41-4 79M0 28L-1 64M5 12Q17 23 14 64M6 19Q12 32 11 58M17 9Q29 17 30 39M20 8Q35 23 33 43M-18 85Q-15 99-9 110M-28 76Q-23 93-16 103M-31 70Q-26 92-20 100M-11 85L-7 103M11 89L6 113M20 81L12 105M29 73Q21 98 13 110M32 72Q26 95 17 107"/>
+    </g>
+  </defs>
+  <path stroke-width="3" d="M338 5Q214 40 192 107Q182 145 160 165M198 92Q152 69 122 68M322 15Q269 79 276 127"/>
+  <path d="M345 9Q224 40 195 111Q188 139 179 148M305 31L294 63M193 110Q193 65 120 72M225 59L202 40"/>
+  <use xlink:href="#leaf" transform="translate(138 69) rotate(-6)"/>
+  <use xlink:href="#leaf" transform="translate(194 98) rotate(-49) scale(1.15)"/>
+  <use xlink:href="#leaf" transform="translate(202 40) rotate(11) scale(.83)"/>
+  <use xlink:href="#leaf" transform="translate(275 95) rotate(-124) scale(.97)"/>
+  <use xlink:href="#leaf" transform="translate(269 61) rotate(-82) scale(.79)"/>
+  <use xlink:href="#pod" transform="translate(274 114) rotate(10) scale(1.26)"/>
+  <use xlink:href="#pod" transform="translate(177 141) rotate(32) scale(1.3)"/>
+</svg>
