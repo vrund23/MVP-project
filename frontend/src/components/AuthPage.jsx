@@ -3,7 +3,7 @@ import React, { useState } from 'react';
 import { api } from '../api';
 
 import { ArrowRight, Eye, EyeOff, LockKeyhole, Mail, Phone, UserRound } from 'lucide-react';
-import { Showcase, Ornament } from './Brand';
+import { Showcase, Ornament, PolicyLinks } from './Brand';
 import './auth.css';
 
 export default function AuthPage({ onLoginSuccess, signingOut, children }) {
@@ -167,6 +167,7 @@ export default function AuthPage({ onLoginSuccess, signingOut, children }) {
                 {registering ? 'Sign In' : 'Create Account'}
               </button>
             </p>
+            <PolicyLinks />
           </>}
         </div>
       </div>

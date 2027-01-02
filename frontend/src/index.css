@@ -172,3 +172,13 @@ dialog textarea { padding:10px; border:1px solid var(--line); border-radius:8px 
   .identity span:last-child { max-width:71px }
 }
 @media(max-width:600px) { .products { grid-template-columns:minmax(0,1fr) } }
+
+.policy-links {
+  display:flex; justify-content:center; flex-wrap:wrap; gap:0 22px;
+  padding:16px 0; font-size:13px; color:var(--soft);
+}
+.policy-links a {
+  color:inherit; padding:12px 0; text-decoration:underline;
+  text-decoration-color:#c86a2877; text-underline-offset:4px;
+}
+.policy-links a:hover { color:var(--copper); text-decoration-color:currentColor }

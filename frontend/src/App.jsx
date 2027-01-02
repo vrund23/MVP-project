@@ -2,7 +2,7 @@
 import React, { useEffect, useState } from 'react';
 import api, { forgetAccess, isStaging, logoutTimeout, sessionState } from './api';
 import { stagingHost } from './storefront';
-import { Brand, Ornament } from './components/Brand';
+import { Brand, Ornament, PolicyLinks } from './components/Brand';
 import { LogOut, MonitorOff } from 'lucide-react';
 import AuthPage from './components/AuthPage';
 import OwnerView from './components/OwnerView';
@@ -139,6 +139,7 @@ function Storefront() {
         </div>
       </header>
       <main>{isOwner ? <OwnerView user={currentUser} /> : <CustomerView user={currentUser} />}</main>
+      <PolicyLinks />
     </div>
   );
 }

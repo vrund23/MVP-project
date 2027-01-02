@@ -20,6 +20,15 @@ export function Brand() {
   </span>;
 }
 
+export function PolicyLinks() {
+  return (
+    <nav className="policy-links" aria-label="Store policies">
+      <a href="/privacy.html" target="_blank" rel="noopener" aria-label="Privacy Policy (opens in a new tab)">Privacy Policy</a>
+      <a href="/terms.html" target="_blank" rel="noopener" aria-label="Terms of Service (opens in a new tab)">Terms of Service</a>
+    </nav>
+  );
+}
+
 export function Ornament() {
   return <span className="ornament" aria-hidden="true">
     <svg viewBox="0 0 48 40" width="47" height="39" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
