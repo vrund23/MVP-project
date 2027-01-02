@@ -1,6 +1,7 @@
 // frontend/src/App.jsx
 import React, { useEffect, useState } from 'react';
-import api from './api';
+import api, { isStaging } from './api';
+import { stagingHost } from './storefront';
 import AuthPage from './components/AuthPage';
 import OwnerView from './components/OwnerView';
 import CustomerView from './components/CustomerView';
@@ -16,6 +17,19 @@ const C = {
 };
 
 export default function App() {
+  if (!isStaging) return <Storefront />;
+  const onBranch = window.location.hostname === stagingHost;
+  return <>
+    <aside style={{ background: C.headerBg, color: C.headerText, padding: 10, textAlign: 'center' }}>
+      <strong style={{ color: C.gold }}>Staging</strong> · Use test accounts and test payments only.
+      {!onBranch && <> Open the <a style={{ color: C.gold }} href={'https://' + stagingHost}>
+        staging storefront</a> to sign in.</>}
+    </aside>
+    {onBranch && <Storefront />}
+  </>;
+}
+
+function Storefront() {
   const [currentUser, setCurrentUser] = useState(null);
   const [checking, setChecking] = useState(() => Boolean(localStorage.getItem('m_session')));
   const [unavailable, setUnavailable] = useState(false);

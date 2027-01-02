@@ -127,7 +127,7 @@ function StatusBadge({ status }) {
   );
 }
 
-function OrderCard({ order, onStatusAdvance, onCancel, updating, updateError }) {
+function OrderCard({ order, onStatusAdvance, onCancel, onRecordCash, updating, updateError }) {
   const { _id, customer, orderStatus, pricing, payment, fulfillment, customizations, items, createdAt } = order;
 
   const nextStatus = getNextStatus(orderStatus, fulfillment?.method);
@@ -135,6 +135,7 @@ function OrderCard({ order, onStatusAdvance, onCancel, updating, updateError }) 
   const canCancel = orderStatus === 'placed' || orderStatus === 'confirmed';
   const isDelivered = orderStatus === 'delivered';
   const isCancelled = orderStatus === 'cancelled';
+  const cashDue = isDelivered && payment?.method === 'cod' && payment.status === 'pending';
 
   const hasKitchenAlert =
     (customizations?.cakeMessage && customizations.cakeMessage.trim()) ||
@@ -328,7 +329,13 @@ function OrderCard({ order, onStatusAdvance, onCancel, updating, updateError }) 
               Cancel Order
             </button>
           )}
-          {isDelivered && (
+          {cashDue && (
+            <button type="button" style={catalogButton} disabled={updating || !!updateError}
+              onClick={() => onRecordCash(order)}>
+              Record COD payment
+            </button>
+          )}
+          {isDelivered && !cashDue && (
             <span style={{ color: '#2E7D32', fontWeight: 700, fontSize: 14 }}>
               ✅ Order Complete
             </span>
@@ -343,7 +350,7 @@ function OrderCard({ order, onStatusAdvance, onCancel, updating, updateError }) 
 
 function DashboardTab({ orders: recentOrders, summary }) {
   const { totalOrders, catalogCount, statusCounts, onlinePaise } = summary;
-  const awaitingCount = (statusCounts.placed || 0) + (statusCounts.confirmed || 0);
+  const awaitingCount = statusCounts.placed || 0;
   const inKitchenCount = statusCounts.in_kitchen || 0;
   const onlineRevenue = onlinePaise / 100;
 
@@ -420,6 +427,7 @@ function DashboardTab({ orders: recentOrders, summary }) {
 
 function LiveOrdersTab({ orders, summary, statusFilter, setStatusFilter, loading, reload }) {
   const [cancelling, setCancelling] = useState(null);
+  const [collection, setCollection] = useState(null);
   const { statusCounts = {}, totalOrders } = summary || {};
   const [updates, setUpdates] = useState({});
   const active = useRef(true);
@@ -447,6 +455,12 @@ function LiveOrdersTab({ orders, summary, statusFilter, setStatusFilter, loading
     if (active.current) reload();
   };
 
+  // Fulfillment and receipt of cash are separate events. Never replay delivery.
+  const handleCashReceived = async () => {
+    await api.updateOrderStatus(collection._id, undefined, 'paid');
+    if (active.current) reload();
+  };
+
   const allStatuses = [...STATUS_SEQUENCE, 'cancelled'];
 
   if (loading) {
@@ -464,6 +478,13 @@ function LiveOrdersTab({ orders, summary, statusFilter, setStatusFilter, loading
           onDismiss={() => setCancelling(null)} onConfirm={handleCancel}>
           Cancel order #{cancelling._id.slice(-8).toUpperCase()} for {cancelling.customer?.name || 'this customer'}?
           {' '}This cannot be undone.
+        </ConfirmAction>
+      )}
+      {collection && (
+        <ConfirmAction title="Record cash payment?" action="Confirm payment received"
+          onDismiss={() => setCollection(null)} onConfirm={handleCashReceived}>
+          Confirm you received {formatRupees(collection.pricing.totalAmount)} in cash for order
+          {' '}#{collection._id.slice(-8).toUpperCase()} from {collection.customer?.name || 'this customer'}.
         </ConfirmAction>
       )}
       {/* Filter bar */}
@@ -518,6 +539,7 @@ function LiveOrdersTab({ orders, summary, statusFilter, setStatusFilter, loading
               order={order}
               onStatusAdvance={handleAdvance}
               onCancel={setCancelling}
+              onRecordCash={setCollection}
               updating={!!updates[order._id]?.pending}
               updateError={updates[order._id]?.error}
             />
@@ -535,7 +557,7 @@ const catalogButton = {
   fontSize: 13, cursor: 'pointer', whiteSpace: 'nowrap',
 };
 
-function CatalogTab({ products, setProducts, loading, reload, search, reset }) {
+function CatalogTab({ uploadsEnabled, products, setProducts, loading, reload, search, reset }) {
   const [editing, setEditing] = useState(null);
   const [visibilityTarget, setVisibilityTarget] = useState(null);
   const [productForm, setProductForm] = useState(null);
@@ -1035,12 +1057,12 @@ function CatalogTab({ products, setProducts, loading, reload, search, reset }) {
                             type="url"
                             value={variant.imageUrl}
                             onChange={e => updateVariant(idx, 'imageUrl', e.target.value)}
-                            placeholder="Image URL (or select file below)"
+                            placeholder={uploadsEnabled ? 'Image URL (or select file below)' : 'Image URL'}
                             style={inputStyle}
                           />
                         </div>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                          <label
+                          {uploadsEnabled ? <label
                             style={{
                               background: '#FFF3E0',
                               color: COLORS.amber,
@@ -1067,7 +1089,7 @@ function CatalogTab({ products, setProducts, loading, reload, search, reset }) {
                                 if (file) handleFileUpload(idx, file);
                               }}
                             />
-                          </label>
+                          </label> : <small>Uploads are unavailable. Enter an image URL.</small>}
                           {variant.imageUrl && (
                             <div style={{
                               width: 44,
@@ -1376,7 +1398,7 @@ const inputStyle = {
 // A tab owns its query. Discard late requests after a page, filter, or tab change.
 const firstPage = { page: 1, status: 'all', search: '' };
 
-function OwnerSection({ tab }) {
+function OwnerSection({ tab, uploadsEnabled }) {
   const [query, setQuery] = useState(firstPage);
   const [result, setResult] = useState(null);
   const [error, setError] = useState('');
@@ -1417,7 +1439,7 @@ function OwnerSection({ tab }) {
     {(catalog || orders) && <Search key={search} value={search}
       label={catalog ? 'Search product titles' : 'Order number or item title'}
       onSearch={value => setQuery({ ...query, page: 1, search: value })} />}
-    {catalog && <CatalogTab products={result?.data} search={search} reload={reload} loading={loading}
+    {catalog && <CatalogTab uploadsEnabled={uploadsEnabled} products={result?.data} search={search} reload={reload} loading={loading}
       reset={() => setQuery({ ...firstPage })}
       setProducts={update => setResult(prev => ({ ...prev, data: update(prev.data) }))} />}
     {orders && <LiveOrdersTab orders={result?.data} summary={result?.summary} reload={reload} loading={loading}
@@ -1542,6 +1564,9 @@ export default function OwnerView({ user }) {
         padding: '28px 32px',
         minWidth: 0,
       }}>
+        {tab === 'dashboard' && user?.capabilities?.transactionalEmail === false && (
+          <p role="status">Order emails are disabled. Check Live Orders for updates.</p>
+        )}
         {tab === 'dashboard' && failedJobs !== null && failedJobs !== 0 && (
           <div role="status" style={{ background: '#FAF7F2', color: '#2B1E16', padding: 14,
             borderLeft: '4px solid #C86A28', marginBottom: 16 }}>
@@ -1551,7 +1576,7 @@ export default function OwnerView({ user }) {
             {' '}<button type="button" onClick={() => setCheckJobs(n => n + 1)} style={catalogButton}>Refresh status</button>
           </div>
         )}
-        {tab === 'delivery' ? <DeliveryZones /> : <OwnerSection key={tab} tab={tab} />}
+        {tab === 'delivery' ? <DeliveryZones /> : <OwnerSection key={tab} tab={tab} uploadsEnabled={user?.capabilities?.catalogUploads !== false} />}
       </main>
     </div>
   );

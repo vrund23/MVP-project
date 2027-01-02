@@ -1,5 +1,28 @@
 import api from './api.js';
 
+// Keep the gateway off login, owner and cash-only pages. A failed load can be
+// retried from the saved order without submitting a second checkout.
+let loadingGateway;
+export function loadGateway() {
+  if (typeof window.Razorpay === 'function') return Promise.resolve(window.Razorpay);
+  if (loadingGateway) return loadingGateway;
+  loadingGateway = new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    const finish = () => {
+      clearTimeout(timer);
+      script.onload = script.onerror = null;
+      if (typeof window.Razorpay === 'function') return resolve(window.Razorpay);
+      script.remove();
+      reject(new Error('Could not load payment. Your order is saved. Retry from My Orders.'));
+    };
+    const timer = setTimeout(finish, 15000);
+    script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+    script.onload = script.onerror = finish;
+    document.head.appendChild(script);
+  }).finally(() => { loadingGateway = null; });
+  return loadingGateway;
+}
+
 function hex(bytes) {
   return Array.from(new Uint8Array(bytes), n => n.toString(16).padStart(2, '0')).join('');
 }
@@ -26,11 +49,12 @@ export function createCheckout(buyerId) {
   const storageKey = buyerId && 'm_checkout_' + buyerId;
   let attempt;
   const verification = new Map();
+  const payments = new Map();
 
   async function place(payload) {
     const lines = payload.items.map(item => JSON.stringify(item)).sort();
-    // A refreshed fee must keep the same retry key after an uncertain response.
-    const { deliveryQuote, ...choices } = payload;
+    // Repricing either fulfillment method must preserve an uncertain checkout's key.
+    const { deliveryQuote, expectedItemsPaise, ...choices } = payload;
     const body = JSON.stringify({ ...choices, items: lines });
     // Share the pending key even if two submits arrive before the digest finishes.
     if (attempt?.body !== body) attempt = { body, key: keyFor(body, storageKey) };
@@ -44,13 +68,28 @@ export function createCheckout(buyerId) {
     return result.data;
   }
 
-  async function pay(orderId, openCheckout) {
+  function pay(order, openCheckout) {
+    const id = order._id;
+    if (!payments.has(id)) {
+      payments.set(id, processPayment(order, openCheckout).finally(() => payments.delete(id)));
+    }
+    return payments.get(id);
+  }
+
+  async function processPayment(order, openCheckout) {
+    const orderId = order._id;
     // Once Razorpay returns a payment, only retry verification. Keep the signed
     // response in memory, scoped to its original order, never in browser storage.
     if (!verification.has(orderId)) {
       const gateway = await api.createRazorpayOrder(orderId);
-      if (!gateway?.success) throw new Error('Unable to start payment.');
-      const response = await openCheckout(gateway.data);
+      const data = gateway?.data;
+      if (!gateway?.success || data?.internalOrderId !== orderId ||
+          !data.keyId || !/^order_[A-Za-z0-9_]+$/.test(data.razorpayOrderId) ||
+          data.currency !== 'INR' || !Number.isSafeInteger(data.amount) || data.amount <= 0 ||
+          data.amount !== Math.round(order.pricing?.totalAmount * 100)) {
+        throw new Error('Unable to confirm payment details. Refresh My Orders before trying again.');
+      }
+      const response = await openCheckout(data);
       verification.set(orderId, {
         internalOrderId: orderId,
         razorpay_order_id: response.razorpay_order_id,
@@ -72,4 +111,12 @@ export function createCheckout(buyerId) {
 export function canPay(order) {
   return ['placed', 'confirmed'].includes(order.orderStatus) &&
     ['online_upi', 'card'].includes(order.payment?.method) && order.payment.status === 'pending';
+}
+
+// Match the bakery clock even when the customer's device uses another time zone.
+// The API rechecks the current lead time and stock at checkout.
+export function slotAvailable(date, startHour, leadHours, now = Date.now()) {
+  if (!date) return true;
+  const start = Date.parse(`${date}T${startHour}:00:00+05:30`);
+  return start >= now + leadHours * 3600000;
 }

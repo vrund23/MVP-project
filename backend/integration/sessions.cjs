@@ -36,6 +36,8 @@ test('browser sessions and owner verification on a disposable replica set', asyn
   }
   const login = { email: 'buyer@example.test', password: secret() };
   const buyer = await call('register', { body: { ...login, name: 'Buyer' } }, 201);
+  assert.deepEqual(buyer.user.capabilities, { onlinePayments: false, transactionalEmail: false });
+  assert.deepEqual((await call('me', buyer)).user.capabilities, buyer.user.capabilities);
   const proof = async cookie => ({ cookie, csrf: (await call('csrf', { cookie })).csrf, body: {} });
 
   await t.test('only the storefront can preflight credentialed session requests', async () => {

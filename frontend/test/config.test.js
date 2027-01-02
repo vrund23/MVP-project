@@ -95,3 +95,73 @@ test('Vercel metadata stays out of the client while the configured API and sessi
   assert.throws(() => validateApiUrl({ env: { VITE_API_URL_SECRET: 'private-marker' }, command: 'build' }),
     /Only VITE_API_URL/);
 });
+
+test('preview and production keep auth, refresh and data on their own services', async t => {
+  const { readFile } = await import('node:fs/promises');
+  const { stagingApi, mainApi, stagingHost } = await import('../src/storefront.js');
+  const { rewrites } = JSON.parse(await readFile(new URL('../vercel.json', import.meta.url)));
+  const sessionPaths = 'login|register|mfa|csrf|refresh|logout|logout-all';
+  const stage = rewrites.find(r => r.source === '/staging-session-api/:action(' + sessionPaths + ')');
+  const main = rewrites.find(r => r.source === '/session-api/:action(' + sessionPaths + ')');
+  assert.equal(stage.destination, stagingApi + '/auth/:action');
+  assert.equal(main.destination, mainApi + '/auth/:action');
+  assert.deepEqual(stage.has, [{ type: 'host', value: stagingHost }]);
+  assert.deepEqual(main.missing, stage.has);
+
+  for (const name of ['VERCEL', 'VERCEL_ENV', 'VITE_API_URL', 'VIT_API_URL', 'NODE_ENV']) {
+    const old = process.env[name];
+    t.after(() => {
+      if (old === undefined) delete process.env[name];
+      else process.env[name] = old;
+    });
+  }
+  process.env.NODE_ENV = 'production';
+  process.env.VERCEL = '1';
+  delete process.env.VIT_API_URL;
+  const entry = fileURLToPath(new URL('../src/api.js', import.meta.url));
+  const compile = async (target, url) => {
+    process.env.VERCEL_ENV = target;
+    if (url) process.env.VITE_API_URL = url;
+    else delete process.env.VITE_API_URL;
+    const [bundle] = await build({
+      ...config, envDir: false, configFile: false, publicDir: false, logLevel: 'silent',
+      build: { write: false, lib: { entry, formats: ['es'] } },
+    });
+    return import('data:text/javascript;base64,' + Buffer.from(bundle.output[0].code).toString('base64'));
+  };
+  await assert.rejects(compile('production'), /main storefront/);
+  await assert.rejects(compile('production', stagingApi), /main storefront/);
+  await assert.rejects(compile('preview', mainApi), /staging VITE_API_URL/);
+  const calls = [];
+  const storage = new Map();
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+    setItem: (k, v) => storage.set(k, v), getItem: k => storage.get(k),
+  } });
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, 'localStorage', original);
+    else delete globalThis.localStorage;
+  });
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    calls.push([url, options.credentials, options.redirect]);
+    return Response.json({ success: true, csrf: 'test', token: 'test', user: { id: 'buyer' },
+      sessionId: 'same', expiresIn: 300 });
+  });
+  for (const [target, url, origin, proxy] of [
+    ['preview', undefined, stagingApi, '/staging-session-api'],
+    ['preview', stagingApi + '/', stagingApi, '/staging-session-api'],
+    ['production', mainApi, mainApi, '/session-api'],
+  ]) {
+    const client = await compile(target, url);
+    assert.equal(client.isStaging, target === 'preview');
+    await client.api.login({});
+    await client.api.restore();
+    await client.api.getMe();
+    assert.deepEqual(calls.splice(0), [
+      [proxy + '/login', 'include', 'error'],
+      [proxy + '/csrf', 'include', 'error'],
+      [proxy + '/refresh', 'include', 'error'],
+      [origin + '/auth/me', 'omit', 'error'],
+    ]);
+  }
+});

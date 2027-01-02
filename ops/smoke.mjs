@@ -1,8 +1,9 @@
 import { setTimeout as wait } from 'node:timers/promises';
+import { stagingApi, stagingHost } from '../frontend/src/storefront.js';
 
 export const origins = Object.freeze({
   local: 'http://127.0.0.1:5000',
-  staging: 'https://mchocolates-staging.onrender.com',
+  staging: new URL(stagingApi).origin,
   production: 'https://mvp-project-814z.onrender.com',
 });
 
@@ -35,6 +36,25 @@ export async function smoke(target, request = fetch, sleep = wait) {
       }
       await sleep(2000 * (2 ** attempt));
     }
+  }
+  if (target === 'staging') {
+    // Passing readiness alone doesn't prove a browser can submit checkout.
+    // Preflight only. Never send a token, order or payment.
+    const origin = 'https://' + stagingHost;
+    const required = ['authorization', 'content-type', 'idempotency-key'];
+    const response = await request(stagingApi + '/orders', {
+      method: 'OPTIONS', redirect: 'error', cache: 'no-store',
+      signal: AbortSignal.timeout(12000),
+      headers: { Origin: origin, 'Access-Control-Request-Method': 'POST',
+        'Access-Control-Request-Headers': required.join(', ') },
+    });
+    const allowed = header => (response.headers.get(header) || '').toLowerCase().split(/,\s*/);
+    if (response.status !== 204 || response.headers.get('access-control-allow-origin') !== origin ||
+        !allowed('access-control-allow-methods').includes('post') ||
+        !required.every(name => allowed('access-control-allow-headers').includes(name))) {
+      throw new Error('Staging checkout preflight failed. Check FRONTEND_URL and the staging origin.');
+    }
+    console.log('Passed OPTIONS /api/orders for the staging storefront');
   }
 }
 

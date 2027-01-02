@@ -2282,6 +2282,16 @@
       "User": {
         "type": "object",
         "properties": {
+          "capabilities": {
+            "type": "object",
+            "description": "Configured services for this user. Only an owner receives catalogUploads.",
+            "properties": {
+              "onlinePayments": { "type": "boolean" },
+              "transactionalEmail": { "type": "boolean" },
+              "catalogUploads": { "type": "boolean" }
+            },
+            "required": ["onlinePayments", "transactionalEmail"]
+          },
           "id": {
             "type": "string",
             "pattern": "^[a-fA-F0-9]{24}$"
@@ -2834,6 +2844,11 @@
               "online_upi",
               "card"
             ]
+          },
+          "expectedItemsPaise": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Pickup subtotal displayed to the shopper. A change returns 409 before reservation."
           },
           "deliveryQuote": {
             "type": "object",

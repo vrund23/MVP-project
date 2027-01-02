@@ -107,6 +107,7 @@ test('Express serves the documented methods and the real storefront client can c
   const input = {
     items: [{ productId: product._id, variantId: product.variants[0].variantId, quantity: 1 }],
     paymentMethod: 'cod',
+    expectedItemsPaise: Math.round(product.variants[0].price * 100),
     fulfillment: { method: 'pickup', timeSlot: 'morning_10_13', deliveryDate: '2099-06-15' },
     customizations: {
       cakeMessage: 'Happy birthday 🎂',
@@ -115,10 +116,22 @@ test('Express serves the documented methods and the real storefront client can c
     },
   };
   const key = randomUUID();
+  // A price change must not reserve stock or consume the checkout key.
+  const stale = { ...input, expectedItemsPaise: input.expectedItemsPaise + 1 };
+  const invalid = await raw(base + '/orders', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + owner.token },
+    body: JSON.stringify({ ...input, expectedItemsPaise: 'invalid' }),
+  });
+  assert.equal(invalid.status, 400);
+  await assert.rejects(api.createOrder(stale, key), { status: 409 });
+  assert.equal(await Order.countDocuments(), 0);
+  const before = (await api.getProductById(product._id)).data;
+  assert.equal(before.variants[0].stock, product.variants[0].stock);
   const order = (await api.createOrder(input, key)).data;
   assert.equal(lastStatus, 201);
   assert.deepEqual(order.customizations, input.customizations);
-  assert.equal((await api.createOrder(input, key)).data._id, order._id);
+  assert.equal((await api.createOrder(stale, key)).data._id, order._id);
   assert.equal(lastStatus, 200);
   assert.equal((await api.getMyOrders()).data[0]._id, order._id);
   assert.equal((await api.getOrderById(order._id)).data.orderStatus, 'placed');

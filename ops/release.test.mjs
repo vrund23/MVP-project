@@ -148,3 +148,28 @@ test('smoke rejects redirects, invalid JSON, hidden items and persistent outages
   }
   await assert.rejects(smoke('local', async () => new Response(null, { status: 503 }), instant), /503/);
 });
+
+test('staging checks the exact browser origin and checkout headers without placing an order', async () => {
+  const origin = 'https://mvp-project-git-staging-vrund23s-projects.vercel.app';
+  const check = (allowed, headers) => smoke('staging', async (url, options) => {
+    if (url.endsWith('/health')) return Response.json({ status: 'healthy' });
+    if (url.endsWith('/ready')) return Response.json({ status: 'ready', success: true });
+    if (url.includes('/products?')) return Response.json({
+      success: true, count: 0, total: 0, page: 1, limit: 1, data: [],
+    });
+    assert.equal(url, 'https://mchocolates-staging.onrender.com/api/orders');
+    assert.equal(options.method, 'OPTIONS');
+    assert.equal(options.body, undefined);
+    assert.equal(options.headers.Origin, origin);
+    assert.equal(options.headers['Access-Control-Request-Method'], 'POST');
+    assert.equal(options.headers.Authorization, undefined);
+    return new Response(null, { status: 204, headers: {
+      'Access-Control-Allow-Origin': allowed, 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+      'Access-Control-Allow-Headers': headers,
+    } });
+  }, instant);
+  const required = 'Authorization, Content-Type, Idempotency-Key';
+  await check(origin, required);
+  await assert.rejects(check('*', required), /preflight/);
+  await assert.rejects(check(origin, 'Authorization, Content-Type'), /preflight/);
+});

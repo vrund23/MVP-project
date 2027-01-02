@@ -165,7 +165,8 @@ async function createOrder(customer, input, checkoutKey) {
     throw new ServiceError(400, "Invalid Idempotency-Key.");
   }
   const checkout = readCheckout(input);
-  if (!checkoutKey) return placeOrder(customer, checkout, input.deliveryQuote);
+  const expected = checkout.fulfillment.method === "pickup" ? input.expectedItemsPaise : input.deliveryQuote;
+  if (!checkoutKey) return placeOrder(customer, checkout, expected);
 
   // Only normalized customer choices identify the request. A price, stock or
   // availability change after commit must not prevent retrieving that order.
@@ -187,7 +188,7 @@ async function createOrder(customer, input, checkoutKey) {
   const existing = await replay();
   if (existing) return existing;
   try {
-    return await placeOrder(customer, checkout, input.deliveryQuote, { checkoutKey, checkoutFingerprint });
+    return await placeOrder(customer, checkout, expected, { checkoutKey, checkoutFingerprint });
   } catch (error) {
     // A concurrent winner may have taken the last unit before this request
     // reaches the unique index. Read outside the aborted transaction.
@@ -210,6 +211,15 @@ async function placeOrder(customer, checkout, expected, identity) {
   const checkLeadTime = leadTimeCheck(fulfillment, maxLeadTimeHours);
   checkLeadTime();
   const pickup = fulfillment.method === "pickup";
+  // Older pickup clients omit this field. Replays above always return the original receipt.
+  if (pickup && expected !== undefined) {
+    if (!Number.isSafeInteger(expected) || expected < 0) {
+      throw new ServiceError(400, "Provide a valid pickup subtotal in paise.");
+    }
+    if (expected !== itemsPaise) {
+      throw new ServiceError(409, "Item prices changed. Refresh the catalog and rebuild your cart before ordering.");
+    }
+  }
   const pickupPricing = pickup ? pricingFor(itemsPaise, 0, paymentMethod) : null;
 
   // Quote amounts are a shopper's expectation, never the source of a charge.

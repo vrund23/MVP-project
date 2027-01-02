@@ -2,7 +2,7 @@ import { Pages, Search, ProductImage } from './ListControls';
 import { useState, useEffect } from 'react';
 import api from '../api';
 import useDeliveryQuote from '../useDeliveryQuote';
-import { createCheckout, canPay } from '../checkout';
+import { createCheckout, canPay, slotAvailable, loadGateway } from '../checkout';
 import ConfirmAction from './ConfirmAction';
 
 // ─── Brand Tokens ────────────────────────────────────────────────────────────
@@ -33,9 +33,9 @@ const STATUS_META = {
 };
 
 const TIME_SLOTS = [
-  { value: 'morning_10_13',  label: 'Morning (10 AM – 1 PM)' },
-  { value: 'afternoon_14_17',label: 'Afternoon (2 PM – 5 PM)' },
-  { value: 'evening_18_21',  label: 'Evening (6 PM – 9 PM)' },
+  { value: 'morning_10_13',   startHour: 10, label: 'Morning (10 AM – 1 PM)' },
+  { value: 'afternoon_14_17', startHour: 14, label: 'Afternoon (2 PM – 5 PM)' },
+  { value: 'evening_18_21',   startHour: 18, label: 'Evening (6 PM – 9 PM)' },
 ];
 
 const bakeryCalendar = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Kolkata' });
@@ -57,10 +57,12 @@ function fmtOrderId(id) {
 }
 
 // ─── ProductCard ──────────────────────────────────────────────────────────────
-function ProductCard({ product, onAddToCart, priority }) {
+function ProductCard({ product, onAddToCart, priority, cart }) {
   const [selIdx, setSelIdx] = useState(0);
   const variant = product.variants[selIdx] || product.variants[0];
-  const outOfStock = !variant || variant.stock < 1;
+  const outOfStock = !Number.isSafeInteger(variant?.stock) || variant.stock < 1;
+  const limitReached = outOfStock || cart.some(item => item.productId === product._id &&
+    item.variantId === variant.variantId && item.quantity >= variant.stock);
 
   return (
     <div style={{
@@ -168,26 +170,26 @@ function ProductCard({ product, onAddToCart, priority }) {
 
         {/* Add to Cart */}
         <button
-          disabled={outOfStock}
-          onClick={() => !outOfStock && onAddToCart(product, selIdx)}
+          disabled={limitReached}
+          onClick={() => onAddToCart(product, variant)}
           style={{
             marginTop: 'auto',
-            background: outOfStock ? '#D0C8C0' : C.cta,
+            background: limitReached ? C.muted : C.cta,
             color: '#fff',
             border: 'none', borderRadius: 10,
             padding: '10px 0', fontWeight: 700, fontSize: 14,
-            cursor: outOfStock ? 'not-allowed' : 'pointer',
+            cursor: limitReached ? 'not-allowed' : 'pointer',
             width: '100%', letterSpacing: 0.3,
             transition: 'opacity 0.15s',
           }}
-        >{outOfStock ? 'Sold Out' : 'Add to Cart'}</button>
+        >{outOfStock ? 'Sold Out' : limitReached ? 'All available stock in cart' : 'Add to Cart'}</button>
       </div>
     </div>
   );
 }
 
 // ─── CheckoutSuccess ──────────────────────────────────────────────────────────
-function CheckoutSuccess({ order, onViewOrders }) {
+function CheckoutSuccess({ order, emailEnabled, onViewOrders }) {
   return (
     <div style={{
       background: '#F1FFF6', border: '1.5px solid #A5D6A7',
@@ -199,7 +201,9 @@ function CheckoutSuccess({ order, onViewOrders }) {
       <div style={{ fontSize: 15, color: '#2E7D32' }}>
         Your order <strong>{fmtOrderId(order._id)}</strong> has been received.
       </div>
-      <div style={{ fontSize: 13, color: C.muted }}>We'll confirm it shortly and keep you updated.</div>
+      <div style={{ fontSize: 13, color: C.muted }}>
+        {emailEnabled ? 'Track your order in My Orders.' : 'Order emails are disabled. Check My Orders for updates.'}
+      </div>
       <button
         onClick={onViewOrders}
         style={{
@@ -257,6 +261,7 @@ export default function CustomerView({ user }) {
   const [city,          setCity]            = useState('');
   const [pincode,       setPincode]         = useState('');
   const [paymentMethod, setPaymentMethod]   = useState('cod');
+  const onlinePayments = user?.capabilities?.onlinePayments !== false;
   const [checkoutError, setCheckoutError]   = useState('');
   const [checkoutLoading, setCheckoutLoading] = useState(false);
   const [checkout] = useState(() => createCheckout(user?.id || user?._id));
@@ -318,28 +323,27 @@ export default function CustomerView({ user }) {
   }, [activeTab, orderPage, orderRetry]);
 
   // ── Cart helpers ────────────────────────────────────────────────────────────
-  const handleAddToCart = (product, variantIdx) => {
+  const handleAddToCart = (product, variant) => {
     setPlacedOrder(null);
-    const variant = product.variants[variantIdx];
     setCart(prev => {
       const idx = prev.findIndex(
         item => item.productId === product._id && item.variantId === variant.variantId
       );
-      if (idx !== -1) {
-        const updated = [...prev];
-        updated[idx] = { ...updated[idx], quantity: updated[idx].quantity + 1 };
-        return updated;
-      }
-      return [...prev, {
+      const quantity = (prev[idx]?.quantity ?? 0) + 1;
+      if (quantity > variant.stock) return prev;
+      const line = {
         productId:    product._id,
         variantId:    variant.variantId,
         title:        product.title,
         variantLabel: variant.label,
         weight:       variant.weight,
         price:        variant.price,
-        quantity:     1,
+        quantity,
+        stock:        variant.stock,
+        leadTimeHours: product.leadTimeHours ?? 0,
         imageUrl:     variant.imageUrl || '',
-      }];
+      };
+      return idx === -1 ? [...prev, line] : prev.map((item, i) => i === idx ? line : item);
     });
   };
 
@@ -347,6 +351,7 @@ export default function CustomerView({ user }) {
     setCart(prev => {
       const updated = [...prev];
       const newQty = updated[idx].quantity + delta;
+      if (newQty > updated[idx].stock) return prev;
       if (newQty <= 0) {
         return updated.filter((_, i) => i !== idx);
       }
@@ -358,6 +363,8 @@ export default function CustomerView({ user }) {
   const removeItem = (idx) => setCart(prev => prev.filter((_, i) => i !== idx));
 
   const itemsPaise = cart.reduce((sum, item) => sum + linePaise(item), 0);
+  const leadHours = cart.reduce((max, item) => Math.max(max, item.leadTimeHours), 0);
+  const available = slot => slotAvailable(deliveryDate, slot.startHour, leadHours);
   const itemsTotal = itemsPaise / 100;
   const delivery = fulfillMethod === 'delivery';
   const { quote, refresh, message, retry } = useDeliveryQuote(
@@ -379,7 +386,7 @@ export default function CustomerView({ user }) {
 
   // ── Build order payload ─────────────────────────────────────────────────────
   const buildOrderPayload = () => ({
-    ...(delivery ? { deliveryQuote: { itemsPaise, feePaise } } : {}),
+    ...(delivery ? { deliveryQuote: { itemsPaise, feePaise } } : { expectedItemsPaise: itemsPaise }),
     items: cart.map(item => ({
       productId: item.productId,
       variantId: item.variantId,
@@ -402,11 +409,12 @@ export default function CustomerView({ user }) {
         pincode:        pincode.trim(),
       } : undefined,
     },
-    paymentMethod,
+    paymentMethod: onlinePayments ? paymentMethod : 'cod',
   });
 
   // ── Razorpay checkout modal ─────────────────────────────────────────────────
-  const openRazorpayCheckout = (rzpData, internalOrder) => {
+  const openRazorpayCheckout = async (rzpData, internalOrder) => {
+    const Razorpay = await loadGateway();
     return new Promise((resolve, reject) => {
       const options = {
         key:         rzpData.keyId,
@@ -432,10 +440,9 @@ export default function CustomerView({ user }) {
         },
       };
 
-      if (!window.Razorpay) return reject(new Error('The payment window could not load.'));
       // Razorpay can retry a failed payment inside the same window. Only settle
       // on success or dismissal so a later success still reaches verification.
-      new window.Razorpay(options).open();
+      new Razorpay(options).open();
     });
   };
 
@@ -443,7 +450,7 @@ export default function CustomerView({ user }) {
     setPayingId(order._id);
     setPaymentError(null);
     try {
-      const paid = await checkout.pay(order._id, data => openRazorpayCheckout(data, order));
+      const paid = await checkout.pay(order, data => openRazorpayCheckout(data, order));
       setOrders(prev => prev.map(row => row._id === paid._id ? paid : row));
       return paid;
     } catch (error) {
@@ -466,7 +473,10 @@ export default function CustomerView({ user }) {
 
     if (cart.length === 0) { setCheckoutError('Your cart is empty.'); return; }
     if (!deliveryDate)     { setCheckoutError('Please select a delivery/pickup date.'); return; }
-    if (!timeSlot)         { setCheckoutError('Please select a time slot.'); return; }
+    if (!TIME_SLOTS.some(slot => slot.value === timeSlot && available(slot))) {
+      setCheckoutError('Choose an available time slot for this cart.');
+      return;
+    }
     if (fulfillMethod === 'delivery') {
       if (![recipientName, recipientPhone, street, city, pincode].every(value => value.trim())) {
         setCheckoutError('Please fill in all delivery address fields.'); return;
@@ -483,11 +493,18 @@ export default function CustomerView({ user }) {
       const created = await checkout.place(buildOrderPayload());
       // The order already owns its stock. A dismissed or unavailable payment
       // window must leave a payable order, never a second checkout submission.
-      const saved = canPay(created) ? await payOrder(created) : created;
+      // An idempotent replay can return the original reservation after a fee
+      // or price change. Let the buyer review that saved amount before paying.
+      const payable = canPay(created);
+      const matchesCart = Math.round(created.pricing?.totalAmount * 100) === itemsPaise + feePaise;
+      if (payable && !matchesCart) {
+        setPaymentError({ id: created._id, message: 'Your saved order has a different total. Review it before paying.' });
+      }
+      const saved = payable && onlinePayments && matchesCart ? await payOrder(created) : created;
       setCart([]);
       resetCheckoutForm();
       if (!saved || saved.orderStatus === 'cancelled' ||
-          (paymentMethod !== 'cod' && saved.payment?.status !== 'paid')) {
+          (saved.payment?.method !== 'cod' && saved.payment?.status !== 'paid')) {
         setActiveTab('orders');
       } else {
         setPlacedOrder(saved);
@@ -643,6 +660,7 @@ export default function CustomerView({ user }) {
                   <ProductCard priority={index === 0}
                     key={product._id}
                     product={product}
+                    cart={cart}
                     onAddToCart={handleAddToCart}
                   />
                 ))}
@@ -673,7 +691,8 @@ export default function CustomerView({ user }) {
             )}
 
             {placedOrder && cart.length === 0 && (
-              <CheckoutSuccess order={placedOrder} onViewOrders={() => { setPlacedOrder(null); setActiveTab('orders'); }} />
+              <CheckoutSuccess order={placedOrder} emailEnabled={user?.capabilities?.transactionalEmail !== false}
+                onViewOrders={() => { setPlacedOrder(null); setActiveTab('orders'); }} />
             )}
 
             {cart.length > 0 && (
@@ -715,7 +734,7 @@ export default function CustomerView({ user }) {
                         <button disabled={checkoutLoading} onClick={() => changeQty(idx, -1)}
                           style={{ width: 28, height: 28, borderRadius: 8, border: `1px solid ${C.border}`, background: '#fff', cursor: 'pointer', fontWeight: 700, fontSize: 16, color: C.dark, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>−</button>
                         <span style={{ fontWeight: 700, fontSize: 14, minWidth: 20, textAlign: 'center' }}>{item.quantity}</span>
-                        <button disabled={checkoutLoading} onClick={() => changeQty(idx, +1)}
+                        <button disabled={checkoutLoading || item.quantity >= item.stock} onClick={() => changeQty(idx, +1)}
                           style={{ width: 28, height: 28, borderRadius: 8, border: `1px solid ${C.border}`, background: '#fff', cursor: 'pointer', fontWeight: 700, fontSize: 16, color: C.dark, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>+</button>
                       </div>
 
@@ -759,7 +778,7 @@ export default function CustomerView({ user }) {
                         type="date"
                         min={bakeryCalendar.format(new Date())}
                         value={deliveryDate}
-                        onChange={e => setDeliveryDate(e.target.value)}
+                        onChange={e => { setDeliveryDate(e.target.value); setTimeSlot(''); }}
                         required
                         style={inputStyle}
                       />
@@ -776,9 +795,14 @@ export default function CustomerView({ user }) {
                       >
                         <option value="">Select a time slot</option>
                         {TIME_SLOTS.map(slot => (
-                          <option key={slot.value} value={slot.value}>{slot.label}</option>
+                          <option key={slot.value} value={slot.value} disabled={!available(slot)}>{slot.label}</option>
                         ))}
                       </select>
+                      {deliveryDate && !TIME_SLOTS.some(available) && (
+                        <div role="status" style={{ color: C.dark, fontSize: 13, marginTop: 6 }}>
+                          Choose a later date. No slots remain for this order on that day.
+                        </div>
+                      )}
                     </div>
 
                     {/* Customizations */}
@@ -886,11 +910,15 @@ export default function CustomerView({ user }) {
                           onClick={() => setPaymentMethod('cod')}
                           style={pillToggleStyle(paymentMethod === 'cod')}
                         >💵 Cash on Delivery (COD)</button>
-                        <button
+                        {onlinePayments ? <button
                           type="button"
                           onClick={() => setPaymentMethod('online_upi')}
                           style={pillToggleStyle(paymentMethod === 'online_upi')}
-                        >📱 Pay Online (UPI / QR / Cards)</button>
+                        >📱 Pay Online (UPI / QR / Cards)</button> : (
+                          <span style={{ color: C.dark, fontSize: 13 }}>
+                            Online payments are unavailable. Pay in cash at pickup or delivery.
+                          </span>
+                        )}
                       </div>
                     </div>
 
@@ -910,7 +938,7 @@ export default function CustomerView({ user }) {
                       {checkoutLoading
                         ? 'Processing…'
                         : awaitingFee ? 'Check delivery to continue'
-                        : paymentMethod === 'online_upi'
+                        : onlinePayments && paymentMethod === 'online_upi'
                           ? `Pay Online · ₹${grandTotal}`
                           : `Place Order · ₹${grandTotal}`}
                     </button>
@@ -1029,7 +1057,12 @@ export default function CustomerView({ user }) {
                           </div>
                         )}
 
-                        {canPay(ord) && (
+                        {canPay(ord) && !onlinePayments && (
+                          <p style={{ color: C.dark, fontSize: 13, margin: 0 }}>
+                            Payment pending. Online payments are unavailable. If you were charged, contact the store.
+                          </p>
+                        )}
+                        {canPay(ord) && onlinePayments && (
                           <div>
                             {paymentError?.id === ord._id && (
                               <p role="alert" style={{ color: C.dark, margin: '0 0 10px' }}>{paymentError.message}</p>
