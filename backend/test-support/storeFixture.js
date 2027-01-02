@@ -7,7 +7,7 @@ const { testDatabase } = require('./database');
 // A fresh local database, random keys and simulated external providers only.
 module.exports = async function storeFixture(t) {
   if (process.env.NODE_ENV !== 'test') throw new Error('Use the test environment preload.');
-  await testDatabase(t);
+  const uri = await testDatabase(t);
   Object.assign(process.env, {
     JWT_SECRET: randomUUID(), RAZORPAY_KEY_ID: 'fixture', RAZORPAY_KEY_SECRET: randomUUID(),
     EMAIL_USER: 'sender@example.test', EMAIL_PASS: 'fixture',
@@ -39,5 +39,5 @@ module.exports = async function storeFixture(t) {
   t.after(() => server.close());
   await once(server, 'listening');
   const base = 'http://127.0.0.1:' + server.address().port + '/api';
-  return { base, owner, buyer, products, emails, gateway, Order, Product, Job, User };
+  return { uri, base, owner, buyer, products, emails, gateway, Order, Product, Job, User };
 };

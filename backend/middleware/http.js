@@ -13,7 +13,7 @@ function fail(res, status, message) {
 // All supported filters are flat and single-valued. Repeated names parse as arrays.
 function validateQuery(req, res, next) {
   for (const [key, value] of Object.entries(req.query)) {
-    if (!key || unsafeKey(key) || /[\[\]\x00-\x1f]/.test(key) || typeof value !== 'string') {
+    if (!key || unsafeKey(key) || /[[\]\x00-\x1f]/.test(key) || typeof value !== 'string') {
       return fail(res, 400, 'Use a single value for each query field and plain field names.');
     }
   }
@@ -85,7 +85,7 @@ function databaseUnavailable(err) {
 }
 
 // Express 5 forwards rejected async handlers here. Never return raw exceptions.
-function handleError(err, req, res, next) {
+function handleError(err, req, res, _next) {
   // Express's final handler would log the raw exception. A partial response
   // cannot be repaired. Close it and let requestContext log the interruption.
   if (res.destroyed || res.writableEnded) return;

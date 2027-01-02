@@ -83,6 +83,9 @@ test('isolated catalog and checkout performance with provider doubles', async t 
     }, 201);
     if (i === 0) await post('/payments/create-order', { orderId: order._id }, 200);
   });
+  // Generous CI guardrails for the local fixture. Revisit after collecting runner baselines.
+  assert.ok(catalog.p95Ms < 2000, 'Catalog p95 exceeded 2 seconds');
+  assert.ok(checkout.p95Ms < 5000, 'Checkout p95 exceeded 5 seconds');
   assert.equal(await Order.countDocuments(), 8);
   for (const product of products.slice(1, 5)) {
     const stored = await Product.findById(product.id).lean();

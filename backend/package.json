@@ -21,7 +21,12 @@
     "test": "node --require ./test-support/environment.cjs --test-timeout=60000 --test \"test/*.test.js\"",
     "test:performance": "node --require ./test-support/environment.cjs --test --test-timeout=60000 test-support/performance.cjs",
     "test:integration": "node --require ./test-support/environment.cjs --test-timeout=60000 --test \"integration/*.cjs\"",
-    "test:coverage": "node --require ./test-support/environment.cjs --test-timeout=60000 --experimental-test-coverage --test-coverage-exclude=\"test/**\" --test-coverage-exclude=\"test-support/**\" --test-coverage-exclude=\"integration/**\" --test \"test/*.test.js\" \"integration/*.cjs\""
+    "test:coverage": "node --require ./test-support/environment.cjs --test-timeout=60000 --experimental-test-coverage --test-coverage-exclude=\"../frontend/**\" --test-coverage-exclude=\"quality/**\" --test-coverage-lines=95 --test-coverage-branches=90 --test-coverage-functions=95 --test-coverage-exclude=\"test/**\" --test-coverage-exclude=\"test-support/**\" --test-coverage-exclude=\"integration/**\" --test \"test/*.test.js\" \"integration/*.cjs\"",
+    "test:k6": "node --require ./test-support/environment.cjs --test --test-timeout=60000 quality/k6.cjs",
+    "lint": "eslint . --max-warnings 0",
+    "format:check": "prettier --check \"quality/**/*.{cjs,mjs}\" \"integration/h-*.cjs\" eslint.config.cjs",
+    "quality": "node quality/runtime.cjs && npm run lint && npm run format:check",
+    "test:section-h": "node --require ./test-support/environment.cjs --test-timeout=60000 --test \"integration/h-*.cjs\" integration/paymentWebhook.cjs"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",
@@ -39,5 +44,16 @@
     "otpauth": "9.6.0",
     "razorpay": "^2.9.8",
     "streamifier": "^0.1.1"
+  },
+  "devDependencies": {
+    "@apidevtools/swagger-parser": "13.1.1",
+    "@eslint/js": "10.0.1",
+    "ajv": "8.21.0",
+    "eslint": "10.17.0",
+    "globals": "17.15.1",
+    "prettier": "3.10.3"
+  },
+  "engines": {
+    "node": "24.x"
   }
 }

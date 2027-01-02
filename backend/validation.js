@@ -19,7 +19,7 @@ function validPhone(value) {
 function validEmail(value) {
   // One mailbox, never a recipient list. No display names, whitespace or empty labels.
   if (typeof value !== 'string' || value.length > 254 || /[\x00-\x1f\x7f]/.test(value) ||
-      !/^[^\s@,;:<>\[\]"()\\]+@[^\s@]+$/.test(value)) return false;
+      !/^[^\s@,;:<>[\]"()\\]+@[^\s@]+$/.test(value)) return false;
   const [local, domain] = value.split('@');
   const labels = domain.split('.');
   return local.length <= 64 && local.split('.').every(Boolean) && labels.length > 1 &&
