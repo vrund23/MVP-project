@@ -1,6 +1,15 @@
 {
   "rewrites": [
-    { "source": "/session-api/:action(login|register|mfa|csrf|refresh|logout|logout-all)", "destination": "https://mvp-project-814z.onrender.com/api/auth/:action" }
+    {
+      "source": "/staging-session-api/:action(login|register|mfa|csrf|refresh|logout|logout-all)",
+      "has": [{ "type": "host", "value": "mvp-project-git-staging-vrund23s-projects.vercel.app" }],
+      "destination": "https://mchocolates-staging.onrender.com/api/auth/:action"
+    },
+    {
+      "source": "/session-api/:action(login|register|mfa|csrf|refresh|logout|logout-all)",
+      "missing": [{ "type": "host", "value": "mvp-project-git-staging-vrund23s-projects.vercel.app" }],
+      "destination": "https://mvp-project-814z.onrender.com/api/auth/:action"
+    }
   ],
   "headers": [
     {

@@ -120,6 +120,7 @@ exports.getMe = async (req, res) => {
       name: user.name,
       email: user.email,
       role: user.role,
+      capabilities: sessions.capabilities(user.role),
       phone: user.phone,
       createdAt: user.createdAt,
       updatedAt: user.updatedAt

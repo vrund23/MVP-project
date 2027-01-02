@@ -2,6 +2,7 @@
 
 const { randomBytes, createHmac, timingSafeEqual } = require('node:crypto');
 const { jwtSecret, issueToken, lifetimeSeconds } = require('../config/auth');
+const { razorpayConfig, cloudinaryConfig, mailConfig } = require('../config/environment');
 const Session = require('../models/Session');
 const User = require('../models/User');
 const ServiceError = require('./ServiceError');
@@ -44,6 +45,13 @@ function verifiedHash(req) {
   return digest('refresh', token);
 }
 
+// UI hints only. The API still enforces permissions, prices and provider verification.
+exports.capabilities = role => ({
+  onlinePayments: Boolean(razorpayConfig()),
+  transactionalEmail: Boolean(mailConfig()),
+  ...(role === 'owner' && { catalogUploads: Boolean(cloudinaryConfig()) }),
+});
+
 function respond(req, res, user, session, refresh, extra) {
   const token = issueToken(user, String(session._id));
   if (req.context) req.context.actor = { id: String(user._id), role: user.role };
@@ -51,7 +59,8 @@ function respond(req, res, user, session, refresh, extra) {
   return res.json({
     success: true, token, sessionId: String(session._id),
     expiresIn: lifetimeSeconds(user.role),
-    user: { id: user._id, name: user.name, email: user.email, role: user.role },
+    user: { id: user._id, name: user.name, email: user.email, role: user.role,
+      capabilities: exports.capabilities(user.role) },
     ...extra,
   });
 }

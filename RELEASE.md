@@ -2,6 +2,21 @@
 
 **Start on a branch.** Open a pull request to main and wait for **Store regression and security**. Existing Render and Vercel Git integrations can deploy a merge independently of GitHub Actions. Check their settings before merging. Copying these files does not change any provider settings.
 
+## Storefront integration
+
+1. Use a branch named `staging` for the integrated Vercel preview. Check the alias on the Vercel deployment before entering credentials. The expected URL is `https://mvp-project-git-staging-vrund23s-projects.vercel.app`. A push can trigger a Vercel build. Retain the branch while using the preview.
+2. Preview builds select `https://mchocolates-staging.onrender.com/api`. Leave Preview's `VITE_API_URL` unset. Set `FRONTEND_URL` on **mchocolates-staging** to the exact preview origin above. A saved Render setting becomes active on the next deployment. Keep the main service separate. Vercel Production uses `VITE_API_URL=https://mvp-project-814z.onrender.com/api`.
+3. Sign in only on the stable staging alias. Other preview hosts link to that alias. The browser sends session requests to `/staging-session-api` on the storefront and API requests directly to the staging service. Production keeps `/session-api`. If the alias changes, review the hosting project and update the staging host in the client, both rewrite conditions, the release test and the staging origin together. Keep CORS restricted to one trusted origin.
+4. Open a PR against `main`. Before merging, account for Vercel's automatic main deployment. Follow the release process below for an approved staging deployment of the merged commit. Leave `production_sha` empty. The staging smoke test checks the exact checkout origin, POST method and headers with OPTIONS. It never submits an order.
+5. After deployment run `node ops/smoke.mjs staging`. Verify that the Vercel alias and Render serve the reviewed changes. With authorized test accounts, check customer and owner sign-in, MFA, reload and logout. A browser refresh should use the staging session proxy and preserve the role. In the Network panel confirm that no requests go to the main Render service. Keep cookies, passcodes and recovery codes private.
+6. Test checkout only with approval and disposable records. Without payment settings use cash checkout. Without catalog upload settings enter image URLs. When email is disabled use the dashboards to follow orders. For provider tests use dedicated staging credentials, Razorpay Test Mode and a controlled inbox. Configuration flags only indicate whether credentials are present. They do not confirm delivery, successful uploads or settlement.
+
+The local regression suite uses synthetic payment callbacks, uploads, jobs and accounts. Run the combined owner and customer flow separately from the repository root with a disposable replica set running and `AUTH_TEST_PORT` set.
+
+```powershell
+node --require ./backend/test-support/environment.cjs --test backend/integration/storefront.cjs
+```
+
 ## Local checks
 
 Use Node 24, npm and Docker Compose v2 with Linux containers. From the project root in PowerShell run

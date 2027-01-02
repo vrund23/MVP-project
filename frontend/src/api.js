@@ -1,12 +1,13 @@
-// frontend/src/api.js
+import { stagingApi, mainApi } from './storefront.js';
 // Deployed storefronts use their own /api route unless a separate API is configured.
 const defaultApi = import.meta.env?.PROD ? '/api' : 'http://localhost:5000/api';
 const BASE_URL = (import.meta.env?.VITE_API_URL?.trim() || defaultApi).replace(/\/+$/, '');
 
-// Keep refresh requests first-party on the current Vercel storefront.
-// The rewrite is deliberately limited to this one Render deployment.
-const AUTH = import.meta.env?.PROD && BASE_URL === 'https://mvp-project-814z.onrender.com/api'
-  ? '/session-api' : BASE_URL + '/auth';
+// Refresh cookies must be set on the storefront origin. Other data uses
+// the matching Render API directly, with short-lived bearer credentials.
+export const isStaging = import.meta.env?.PROD && BASE_URL === stagingApi;
+const AUTH = isStaging ? '/staging-session-api'
+  : import.meta.env?.PROD && BASE_URL === mainApi ? '/session-api' : BASE_URL + '/auth';
 let access = null;
 let pending;
 const marker = 'm_session';
@@ -102,7 +103,7 @@ async function request(url, options) {
   }
   const sent = access;
   options.headers.Authorization = 'Bearer ' + (sent?.token || '');
-  const response = await send(url, options);
+  const response = await send(url, { ...options, credentials: 'omit', redirect: 'error' });
   if (response.status === 401 && sent && sent === access) clear(sent.id);
   return response;
 }

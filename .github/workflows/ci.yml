@@ -87,9 +87,15 @@ jobs:
           PATH="$RUNNER_TEMP:$PATH" npm --prefix backend run test:k6
       - name: Frontend regression
         run: npm --prefix frontend test
+      - name: Frontend staging preview build
+        env:
+          VERCEL: '1'
+          VERCEL_ENV: preview
+        run: npm --prefix frontend run build
       - name: Frontend production build
         env:
           VERCEL: '1'
+          VERCEL_ENV: production
           VITE_API_URL: https://mvp-project-814z.onrender.com/api
         run: npm --prefix frontend run build
       - name: Remove disposable stack
