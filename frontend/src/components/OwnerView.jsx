@@ -1,3 +1,6 @@
+import { LayoutDashboard, ClipboardList, CakeSlice, Users, MapPin, Package, Clock3, ChefHat,
+  Tags, IndianRupee, CreditCard, Leaf, Mail, CheckCircle, ImageUp, CalendarDays } from 'lucide-react';
+import './owner.css';
 import { Pages, Search, ProductImage } from './ListControls';
 import { useState, useEffect, useRef } from 'react';
 import api from '../api';
@@ -50,12 +53,10 @@ const COLORS = {
   dark:        '#2B1E16',
   secondary:   '#3B2820',
   amber:       '#C86A28',
-  gold:        '#D4AF37',
-  subtle:      '#CBB279',
-  muted:       '#8A7060',
+  gold:        '#935113',
+  muted:       '#745f50',
   card:        '#FFFFFF',
   border:      '#E8DDD5',
-  sidebar:     '#2B1E16',
 };
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
@@ -81,31 +82,12 @@ function formatRupees(amount) {
 
 // ─── Sub-components ───────────────────────────────────────────────────────────
 
-function StatCard({ icon, label, value, valueColor }) {
+function StatCard({ icon: Icon, label, value }) {
   return (
-    <div style={{
-      background: COLORS.card,
-      border: `1px solid ${COLORS.border}`,
-      borderRadius: 12,
-      padding: '20px 20px 18px',
-      display: 'flex',
-      flexDirection: 'column',
-      gap: 6,
-    }}>
-      <span style={{ fontSize: 28 }}>{icon}</span>
-      <span style={{
-        fontSize: 10,
-        fontWeight: 700,
-        letterSpacing: '0.08em',
-        textTransform: 'uppercase',
-        color: COLORS.muted,
-      }}>{label}</span>
-      <span style={{
-        fontSize: 26,
-        fontWeight: 800,
-        color: valueColor || COLORS.dark,
-        lineHeight: 1.1,
-      }}>{value}</span>
+    <div className="stat">
+      <span className="stat-icon"><Icon size={21} /></span>
+      <span>{label}</span>
+      <strong>{value}</strong>
     </div>
   );
 }
@@ -145,7 +127,7 @@ function OrderCard({ order, onStatusAdvance, onCancel, onRecordCash, updating, u
   const addr = fulfillment?.shippingAddress;
 
   return (
-    <div style={{
+    <div className="order-ticket" style={{
       background: COLORS.card,
       border: `1px solid ${COLORS.border}`,
       borderRadius: 12,
@@ -205,7 +187,7 @@ function OrderCard({ order, onStatusAdvance, onCancel, onRecordCash, updating, u
         {/* Fulfillment */}
         <div style={{ fontSize: 13, color: COLORS.muted, lineHeight: 1.8 }}>
           <span style={{ fontWeight: 600, color: COLORS.secondary }}>
-            {fulfillment?.method === 'delivery' ? '🚚 Delivery' : '🏪 Pickup'}
+            {fulfillment?.method === 'delivery' ? 'Delivery' : 'Pickup'}
           </span>
           {fulfillment?.deliveryDate && (
             <> · {formatDate(fulfillment.deliveryDate)}</>
@@ -215,7 +197,7 @@ function OrderCard({ order, onStatusAdvance, onCancel, onRecordCash, updating, u
           )}
           {fulfillment?.method === 'delivery' && addr && (
             <div style={{ marginTop: 2 }}>
-              📍 {addr.recipientName} ({addr.recipientPhone}) — {addr.street}, {addr.city} {addr.pincode}
+              <MapPin size={15} /> {addr.recipientName} ({addr.recipientPhone}) — {addr.street}, {addr.city} {addr.pincode}
               <div style={{ marginTop: 5 }}>
                 Delivery fee ₹{pricing?.deliveryFee ?? 0} ·{' '}
                 <a href={directionsUrl(addr)} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer"
@@ -227,7 +209,7 @@ function OrderCard({ order, onStatusAdvance, onCancel, onRecordCash, updating, u
 
         {/* Payment */}
         <div style={{ fontSize: 13, color: COLORS.muted }}>
-          💳 {payment?.method?.toUpperCase() || 'N/A'}
+          <CreditCard size={15} /> {payment?.method?.toUpperCase() || 'N/A'}
           <span style={{
             marginLeft: 8,
             padding: '2px 8px',
@@ -272,13 +254,13 @@ function OrderCard({ order, onStatusAdvance, onCancel, onRecordCash, updating, u
               Kitchen Notes
             </span>
             {customizations?.cakeMessage && customizations.cakeMessage.trim() && (
-              <span>🎂 Inscription: "{customizations.cakeMessage}"</span>
+              <span><CakeSlice size={15} /> Inscription: "{customizations.cakeMessage}"</span>
             )}
             {customizations?.dietaryNote && customizations.dietaryNote.trim() && (
-              <span>🥗 Dietary: {customizations.dietaryNote}</span>
+              <span><Leaf size={15} /> Dietary: {customizations.dietaryNote}</span>
             )}
             {customizations?.greetingCardMessage && customizations.greetingCardMessage.trim() && (
-              <span>💌 Card: "{customizations.greetingCardMessage}"</span>
+              <span><Mail size={15} /> Card: "{customizations.greetingCardMessage}"</span>
             )}
           </div>
         )}
@@ -337,7 +319,7 @@ function OrderCard({ order, onStatusAdvance, onCancel, onRecordCash, updating, u
           )}
           {isDelivered && !cashDue && (
             <span style={{ color: '#2E7D32', fontWeight: 700, fontSize: 14 }}>
-              ✅ Order Complete
+              <CheckCircle size={15} /> Order Complete
             </span>
           )}
         </div>
@@ -356,22 +338,17 @@ function DashboardTab({ orders: recentOrders, summary }) {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 28 }}>
-      {/* Stats grid */}
-      <div style={{
-        display: 'grid',
-        gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))',
-        gap: 16,
-      }}>
-        <StatCard icon="📦" label="Total Orders" value={totalOrders} />
-        <StatCard icon="⏳" label="Awaiting Confirmation" value={awaitingCount} valueColor="#F57F17" />
-        <StatCard icon="🍳" label="In Kitchen" value={inKitchenCount} valueColor="#E65100" />
-        <StatCard icon="🏷️" label="Catalog Products" value={catalogCount} valueColor={COLORS.amber} />
-        <StatCard icon="💰" label="Online Revenue" value={formatRupees(onlineRevenue)} valueColor="#2E7D32" />
+      <div className="stats">
+        <StatCard icon={Package} label="Total Orders" value={totalOrders} />
+        <StatCard icon={Clock3} label="Awaiting Confirmation" value={awaitingCount} />
+        <StatCard icon={ChefHat} label="In Kitchen" value={inKitchenCount} />
+        <StatCard icon={Tags} label="Catalog Products" value={catalogCount} />
+        <StatCard icon={IndianRupee} label="Online Revenue" value={formatRupees(onlineRevenue)} />
       </div>
 
       {/* Recent orders */}
       <div>
-        <h3 style={{ color: COLORS.dark, fontSize: 16, fontWeight: 700, margin: '0 0 14px' }}>
+        <h3 className="recent-title">
           Recent Orders
         </h3>
         {recentOrders.length === 0 ? (
@@ -383,7 +360,7 @@ function DashboardTab({ orders: recentOrders, summary }) {
             textAlign: 'center',
             color: COLORS.muted,
           }}>
-            📭 No orders yet.
+            No orders yet.
           </div>
         ) : (
           <div style={{
@@ -393,7 +370,7 @@ function DashboardTab({ orders: recentOrders, summary }) {
             overflow: 'hidden',
           }}>
             {recentOrders.map((order, idx) => (
-              <div key={order._id} style={{
+              <div className="recent" key={order._id} style={{
                 display: 'flex',
                 alignItems: 'center',
                 flexWrap: 'wrap',
@@ -489,14 +466,12 @@ function LiveOrdersTab({ orders, summary, statusFilter, setStatusFilter, loading
       )}
       {/* Filter bar */}
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 20, flexWrap: 'wrap', gap: 10 }}>
-        <h3 style={{ margin: 0, color: COLORS.dark, fontSize: 18, fontWeight: 700 }}>
-          Live Orders
-        </h3>
+
         <button type="button" style={catalogButton} disabled={Object.values(updates).some(item => item?.pending)}
           onClick={() => { setUpdates({}); reload(); }}>
           Refresh orders
         </button>
-        <select
+        <select aria-label="Filter order status"
           value={statusFilter}
           onChange={e => setStatusFilter(e.target.value)}
           style={{
@@ -529,7 +504,7 @@ function LiveOrdersTab({ orders, summary, statusFilter, setStatusFilter, loading
           color: COLORS.muted,
           fontSize: 15,
         }}>
-          📭 No orders {statusFilter !== 'all' ? `with status "${STATUS_LABELS[statusFilter]}"` : ''}.
+          No orders {statusFilter !== 'all' ? `with status "${STATUS_LABELS[statusFilter]}"` : ''}.
         </div>
       ) : (
         orders
@@ -710,10 +685,8 @@ function CatalogTab({ uploadsEnabled, products, setProducts, loading, reload, se
         </ConfirmAction>
       )}
       {/* Top bar */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
-        <h3 style={{ margin: 0, color: COLORS.dark, fontSize: 18, fontWeight: 700 }}>
-          Catalog Manager
-        </h3>
+      <div className="catalog-actions" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
+
         <button
           disabled={busy}
           onClick={() => showForm ? closeForm() : openForm()}
@@ -980,7 +953,7 @@ function CatalogTab({ uploadsEnabled, products, setProducts, loading, reload, se
                     )}
                   </div>
                   {/* Row 1: Subtype | Label | Weight | Servings */}
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))', gap: 10 }}>
+                  <div className="variant-grid">
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
                       <label style={labelStyle}>Subtype *</label>
                       <input
@@ -1022,7 +995,7 @@ function CatalogTab({ uploadsEnabled, products, setProducts, loading, reload, se
                     </div>
                   </div>
                   {/* Row 2: Price | Stock | Image URL (span 2) */}
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))', gap: 10 }}>
+                  <div className="variant-grid">
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
                       <label style={labelStyle}>Price (₹) *</label>
                       <input
@@ -1048,7 +1021,7 @@ function CatalogTab({ uploadsEnabled, products, setProducts, loading, reload, se
                         style={inputStyle}
                       />
                     </div>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, gridColumn: 'span 2' }}>
+                    <div className="variant-image">
                       <label style={labelStyle}>Variant Image *</label>
                       <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
                         <div style={{ flex: 1, minWidth: 200 }}>
@@ -1078,7 +1051,7 @@ function CatalogTab({ uploadsEnabled, products, setProducts, loading, reload, se
                               whiteSpace: 'nowrap',
                             }}
                           >
-                            📁 {uploadingIdx === idx ? 'Uploading…' : 'Pick Local Image'}
+                            <ImageUp size={15} /> {uploadingIdx === idx ? 'Uploading…' : 'Pick Local Image'}
                             <input
                               type="file"
                               accept="image/png,image/jpeg,image/webp"
@@ -1186,7 +1159,7 @@ function CatalogTab({ uploadsEnabled, products, setProducts, loading, reload, se
       }}>
         {products.length === 0 ? (
           <div style={{ padding: 60, textAlign: 'center', color: COLORS.muted, fontSize: 15 }}>
-            {search ? 'No matching products.' : '🍰 No products yet. Add your first product above.'}
+            {search ? 'No matching products.' : 'No products yet. Add your first product above.'}
           </div>
         ) : (
           <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 14 }}>
@@ -1214,7 +1187,9 @@ function CatalogTab({ uploadsEnabled, products, setProducts, loading, reload, se
                   borderBottom: idx < products.length - 1 ? `1px solid ${COLORS.border}` : 'none',
                 }}>
                   {/* Product */}
-                  <td style={{ padding: '14px 16px', verticalAlign: 'top', maxWidth: 240 }}>
+                  <td data-label="Product" style={{ padding: '14px 16px', verticalAlign: 'top', maxWidth: 240 }}>
+                    {product.variants[0]?.imageUrl && <ProductImage thumbnail className="catalog-thumb"
+                      src={product.variants[0].imageUrl} alt="" />}
                     <div style={{ fontWeight: 700, color: COLORS.dark, marginBottom: 2 }}>
                       {product.title}
                     </div>
@@ -1236,7 +1211,7 @@ function CatalogTab({ uploadsEnabled, products, setProducts, loading, reload, se
                     )}
                   </td>
                   {/* Category */}
-                  <td style={{ padding: '14px 16px', verticalAlign: 'top' }}>
+                  <td data-label="Category" style={{ padding: '14px 16px', verticalAlign: 'top' }}>
                     <span style={{
                       background: COLORS.border,
                       borderRadius: 12,
@@ -1249,7 +1224,7 @@ function CatalogTab({ uploadsEnabled, products, setProducts, loading, reload, se
                     </span>
                   </td>
                   {/* Variants */}
-                  <td style={{ padding: '14px 16px', verticalAlign: 'top' }}>
+                  <td data-label="Variants" style={{ padding: '14px 16px', verticalAlign: 'top' }}>
                     <div style={{ fontSize: 13, color: COLORS.muted, marginBottom: 4 }}>
                       {product.variants?.length || 0} variant{product.variants?.length !== 1 ? 's' : ''}
                     </div>
@@ -1260,13 +1235,13 @@ function CatalogTab({ uploadsEnabled, products, setProducts, loading, reload, se
                     ))}
                   </td>
                   {/* Lead Time */}
-                  <td style={{ padding: '14px 16px', verticalAlign: 'top', whiteSpace: 'nowrap' }}>
+                  <td data-label="Lead time" style={{ padding: '14px 16px', verticalAlign: 'top', whiteSpace: 'nowrap' }}>
                     <span style={{ fontSize: 14, color: COLORS.secondary }}>
                       {product.leadTimeHours || 0}h
                     </span>
                   </td>
                   {/* Status */}
-                  <td style={{ padding: '14px 16px', verticalAlign: 'top' }}>
+                  <td data-label="Status" style={{ padding: '14px 16px', verticalAlign: 'top' }}>
                     <span style={{
                       padding: '3px 10px',
                       borderRadius: 12,
@@ -1279,7 +1254,7 @@ function CatalogTab({ uploadsEnabled, products, setProducts, loading, reload, se
                     </span>
                   </td>
                   {/* Action */}
-                  <td style={{ padding: '14px 16px', verticalAlign: 'top' }}>
+                  <td data-label="Action" style={{ padding: '14px 16px', verticalAlign: 'top' }}>
                     <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                       <button type="button" disabled={showForm}
                         onClick={() => openForm(product)}
@@ -1308,9 +1283,7 @@ function CatalogTab({ uploadsEnabled, products, setProducts, loading, reload, se
 function CustomersTab({ customers }) {
   return (
     <div>
-      <h3 style={{ margin: '0 0 18px', color: COLORS.dark, fontSize: 18, fontWeight: 700 }}>
-        Customers
-      </h3>
+
       <div style={{
         background: COLORS.card,
         border: `1px solid ${COLORS.border}`,
@@ -1319,7 +1292,7 @@ function CustomersTab({ customers }) {
       }}>
         {customers.length === 0 ? (
           <div style={{ padding: 60, textAlign: 'center', color: COLORS.muted, fontSize: 15 }}>
-            👥 No customer data available yet.
+            No customer data available yet.
           </div>
         ) : (
           <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 14 }}>
@@ -1346,19 +1319,19 @@ function CustomersTab({ customers }) {
                 <tr key={customer._id} style={{
                   borderBottom: idx < customers.length - 1 ? `1px solid ${COLORS.border}` : 'none',
                 }}>
-                  <td style={{ padding: '13px 16px', fontWeight: 700, color: COLORS.dark }}>
+                  <td data-label="Customer" style={{ padding: '13px 16px', fontWeight: 700, color: COLORS.dark }}>
                     {customer.name || 'N/A'}
                   </td>
-                  <td style={{ padding: '13px 16px', color: COLORS.muted }}>
+                  <td data-label="Email" style={{ padding: '13px 16px', color: COLORS.muted }}>
                     {customer.email || '—'}
                   </td>
-                  <td style={{ padding: '13px 16px', color: COLORS.muted }}>
+                  <td data-label="Phone" style={{ padding: '13px 16px', color: COLORS.muted }}>
                     {customer.phone || '—'}
                   </td>
-                  <td style={{ padding: '13px 16px', textAlign: 'center', fontWeight: 600, color: COLORS.secondary }}>
+                  <td data-label="Orders" style={{ padding: '13px 16px', textAlign: 'center', fontWeight: 600, color: COLORS.secondary }}>
                     {customer.orderCount}
                   </td>
-                  <td style={{ padding: '13px 16px', fontWeight: 800, color: COLORS.amber }}>
+                  <td data-label="Total spend" style={{ padding: '13px 16px', fontWeight: 800, color: COLORS.amber }}>
                     {formatRupees(customer.totalSpend)}
                   </td>
                 </tr>
@@ -1471,99 +1444,35 @@ export default function OwnerView({ user }) {
     };
   }, [tab, checkJobs]);
 
-  const NAV_ITEMS = [
-    { id: 'dashboard', label: '📊 Dashboard' },
-    { id: 'orders',    label: '🚚 Live Orders' },
-    { id: 'catalog',   label: '🍰 Catalog' },
-    { id: 'customers', label: '👥 Customers' },
-    { id: 'delivery',  label: '📍 Delivery zones' },
+  const sections = [
+    { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+    { id: 'orders', label: 'Live Orders', icon: ClipboardList },
+    { id: 'catalog', label: 'Catalog', icon: CakeSlice },
+    { id: 'customers', label: 'Customers', icon: Users },
+    { id: 'delivery', label: 'Delivery zones', icon: MapPin },
   ];
+  const active = sections.find(item => item.id === tab);
 
   return (
-    <div style={{
-      display: 'flex',
-      height: '100vh',
-      background: COLORS.bg,
-      fontFamily: "'Segoe UI', system-ui, -apple-system, sans-serif",
-    }}>
-      {/* ── Sidebar ── */}
-      <aside style={{
-        width: 220,
-        flexShrink: 0,
-        background: COLORS.sidebar,
-        display: 'flex',
-        flexDirection: 'column',
-        padding: '24px 0',
-        gap: 0,
-      }}>
-        {/* Portal label */}
-        <div style={{
-          padding: '0 20px 20px',
-          borderBottom: '1px solid rgba(255,255,255,0.08)',
-          marginBottom: 12,
-        }}>
-          <span style={{
-            fontSize: 10,
-            fontWeight: 800,
-            letterSpacing: '0.18em',
-            textTransform: 'uppercase',
-            color: COLORS.gold,
-          }}>
-            Owner Portal
-          </span>
-        </div>
-
-        {/* Nav items */}
-        <nav style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 2, padding: '0 10px' }}>
-          {NAV_ITEMS.map(item => {
-            const active = tab === item.id;
-            return (
-              <button
-                key={item.id}
-                onClick={() => setTab(item.id)}
-                style={{
-                  display: 'block',
-                  width: '100%',
-                  textAlign: 'left',
-                  background: active ? COLORS.amber : 'transparent',
-                  color: active ? '#FFFFFF' : '#D7CCC8',
-                  border: 'none',
-                  borderRadius: 8,
-                  padding: '10px 14px',
-                  fontSize: 14,
-                  fontWeight: active ? 700 : 500,
-                  cursor: 'pointer',
-                  transition: 'background 0.15s, color 0.15s',
-                }}
-              >
-                {item.label}
-              </button>
-            );
-          })}
+    <div className="owner">
+      <aside className="owner-side">
+        <div className="kicker">Owner Portal</div>
+        <nav aria-label="Kitchen management">
+          {sections.map(({ id, label, icon: Icon }) => (
+            <button key={id} aria-current={tab === id ? 'page' : undefined}
+              onClick={() => { setTab(id); window.scrollTo({ top: 0, behavior: 'instant' }); }}>
+              <Icon size={19} /> {label}
+            </button>
+          ))}
         </nav>
-
-        {/* User info at bottom */}
-        <div style={{
-          padding: '16px 20px 0',
-          borderTop: '1px solid rgba(255,255,255,0.08)',
-          marginTop: 12,
-        }}>
-          <div style={{ fontSize: 11, color: 'rgba(215,204,200,0.5)', marginBottom: 2, textTransform: 'uppercase', letterSpacing: '0.06em' }}>
-            Signed in as
-          </div>
-          <div style={{ fontSize: 13, color: '#D7CCC8', fontWeight: 600, wordBreak: 'break-word' }}>
-            {user?.name || user?.email || 'Owner'}
-          </div>
-        </div>
       </aside>
-
-      {/* ── Main content ── */}
-      <main style={{
-        flex: 1,
-        overflowY: 'auto',
-        padding: '28px 32px',
-        minWidth: 0,
-      }}>
+      <section className="owner-page" key={tab} aria-labelledby="section-title">
+        <header>
+          <h1 className="page-title" id="section-title">{tab === 'catalog' ? 'Catalog Manager' : active.label}</h1>
+          <span><CalendarDays size={16} /> {new Date().toLocaleDateString('en-IN', {
+            weekday: 'short', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Kolkata',
+          })}</span>
+        </header>
         {tab === 'dashboard' && user?.capabilities?.transactionalEmail === false && (
           <p role="status">Order emails are disabled. Check Live Orders for updates.</p>
         )}
@@ -1577,7 +1486,7 @@ export default function OwnerView({ user }) {
           </div>
         )}
         {tab === 'delivery' ? <DeliveryZones /> : <OwnerSection key={tab} tab={tab} uploadsEnabled={user?.capabilities?.catalogUploads !== false} />}
-      </main>
+      </section>
     </div>
   );
 }

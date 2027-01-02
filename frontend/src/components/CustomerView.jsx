@@ -1,3 +1,6 @@
+import { CakeSlice, Candy, Gift, ShoppingBag, ClipboardList, Clock3, Plus, Check, X, Store, Leaf, Mail,
+  CalendarDays, MapPin, Truck, Banknote, CreditCard, CircleCheck, RefreshCw } from 'lucide-react';
+import { collections } from './Brand';
 import { Pages, Search, ProductImage } from './ListControls';
 import { useState, useEffect } from 'react';
 import api from '../api';
@@ -11,24 +14,24 @@ const C = {
   dark:       '#2B1E16',
   darkAlt:    '#3B2820',
   cta:        '#C86A28',
+  copper:     '#9c501f',
   gold:       '#D4AF37',
-  goldMuted:  '#CBB279',
-  muted:      '#8A7060',
+  muted:      '#735e50',
   cardBg:     '#FFFFFF',
   border:     '#E8DDD5',
   cream:      '#FDFAF7',
 };
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
-const categoryEmoji = { cakes: '🍰', chocolates: '🍫', hampers: '🎁' };
+const categoryIcons = { cakes: CakeSlice, chocolates: Candy, hampers: Gift };
 
 const STATUS_META = {
-  placed:            { label: 'Order Placed',          bg: '#FFF9C4', color: '#F57F17' },
+  placed:            { label: 'Order Placed',          bg: '#FFF9C4', color: '#935015' },
   confirmed:         { label: 'Confirmed',              bg: '#E3F2FD', color: '#1565C0' },
-  in_kitchen:        { label: 'In Kitchen 🍳',          bg: '#FFF3E0', color: '#E65100' },
-  ready_for_pickup:  { label: 'Ready for Pickup 📦',   bg: '#E8F5E9', color: '#2E7D32' },
-  out_for_delivery:  { label: 'Out for Delivery 🚚',   bg: '#E0F7FA', color: '#00695C' },
-  delivered:         { label: 'Delivered ✅',           bg: '#E8F5E9', color: '#1B5E20' },
+  in_kitchen:        { label: 'In Kitchen',          bg: '#FFF3E0', color: '#994310' },
+  ready_for_pickup:  { label: 'Ready for Pickup',   bg: '#E8F5E9', color: '#2E7D32' },
+  out_for_delivery:  { label: 'Out for Delivery',   bg: '#E0F7FA', color: '#00695C' },
+  delivered:         { label: 'Delivered',           bg: '#E8F5E9', color: '#1B5E20' },
   cancelled:         { label: 'Cancelled',              bg: '#FFEBEE', color: '#B71C1C' },
 };
 
@@ -58,133 +61,46 @@ function fmtOrderId(id) {
 
 // ─── ProductCard ──────────────────────────────────────────────────────────────
 function ProductCard({ product, onAddToCart, priority, cart }) {
+  const CategoryIcon = categoryIcons[product.category] || ShoppingBag;
   const [selIdx, setSelIdx] = useState(0);
   const variant = product.variants[selIdx] || product.variants[0];
   const outOfStock = !Number.isSafeInteger(variant?.stock) || variant.stock < 1;
-  const limitReached = outOfStock || cart.some(item => item.productId === product._id &&
-    item.variantId === variant.variantId && item.quantity >= variant.stock);
+  const quantity = cart.find(item => item.productId === product._id && item.variantId === variant?.variantId)?.quantity ?? 0;
+  const limitReached = outOfStock || quantity >= variant.stock;
 
   return (
-    <div style={{
-      background: C.cardBg,
-      borderRadius: 16,
-      border: `1px solid ${C.border}`,
-      overflow: 'hidden',
-      display: 'flex',
-      flexDirection: 'column',
-      boxShadow: '0 2px 8px rgba(43,30,22,0.07)',
-      transition: 'box-shadow 0.2s',
-    }}>
-      {/* Image */}
-      <div style={{ position: 'relative', aspectRatio: '4 / 3', width: '100%', overflow: 'hidden', backgroundColor: '#F3ECE3', flexShrink: 0 }}>
-        {variant?.imageUrl ? (
-          <ProductImage priority={priority}
-            src={variant.imageUrl}
-            alt={product.title}
-            style={{ width: '100%', height: '100%', objectFit: 'cover', objectPosition: 'center', display: 'block' }}
-          />
-        ) : (
-          <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 64 }}>
-            {categoryEmoji[product.category] || '🛍️'}
-          </div>
-        )}
-        {/* Badge */}
-        {product.badge && (
-          <span style={{
-            position: 'absolute', top: 10, left: 10,
-            background: C.gold, color: C.dark,
-            fontSize: 11, fontWeight: 700, padding: '3px 10px',
-            borderRadius: 999, letterSpacing: 0.3,
-          }}>{product.badge}</span>
-        )}
-        {/* Lead time */}
-        {product.leadTimeHours > 0 && (
-          <span style={{
-            position: 'absolute', top: 10, right: 10,
-            background: '#FFF3E0', color: C.cta,
-            fontSize: 11, fontWeight: 600, padding: '3px 8px', borderRadius: 999,
-          }}>⏱ {product.leadTimeHours}h prep</span>
-        )}
-        {/* Out of stock overlay */}
-        {outOfStock && (
-          <div style={{
-            position: 'absolute', inset: 0,
-            background: 'rgba(43,30,22,0.55)',
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
-          }}>
-            <span style={{ color: '#fff', fontWeight: 700, fontSize: 16, letterSpacing: 1 }}>Out of Stock</span>
-          </div>
-        )}
+    <article className="product">
+      <div className="product-photo">
+        {variant?.imageUrl ?
+          <ProductImage priority={priority} src={variant.imageUrl} alt={product.title} /> :
+          <CategoryIcon size={56} />}
+        {product.badge && <span className="product-badge">{product.badge}</span>}
+        {outOfStock && <span className="sold">Out of Stock</span>}
       </div>
-
-      {/* Body */}
-      <div style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: 8, flex: 1 }}>
-        {/* Title */}
-        <div style={{ fontWeight: 700, fontSize: 15, color: C.dark, lineHeight: 1.3 }}>{product.title}</div>
-
-        {/* Description */}
-        <div style={{
-          fontSize: 13, color: C.muted, lineHeight: 1.5,
-          display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden',
-        }}>{product.description}</div>
-
-        {/* Dietary tags */}
-        {product.dietaryTags?.length > 0 && (
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
-            {product.dietaryTags.map(tag => (
-              <span key={tag} style={{
-                background: '#E8F5E9', color: '#2E7D32',
-                fontSize: 11, fontWeight: 600, padding: '2px 8px', borderRadius: 999,
-              }}>{tag}</span>
-            ))}
-          </div>
-        )}
-
-        {/* Variant selector */}
+      <div className="product-body">
+        <div className="product-meta">
+          {product.leadTimeHours > 0 && <span><Clock3 size={14} /> {product.leadTimeHours}h prep</span>}
+          {product.dietaryTags?.map(tag => <span key={tag}>{tag}</span>)}
+        </div>
+        <h3>{product.title}</h3>
+        <p>{product.description}</p>
         {product.variants.length > 1 && (
-          <select
-            value={selIdx}
-            onChange={e => setSelIdx(Number(e.target.value))}
-            style={{
-              width: '100%', padding: '7px 10px', borderRadius: 8,
-              border: `1px solid ${C.border}`, background: C.canvas,
-              color: C.dark, fontSize: 13, cursor: 'pointer', outline: 'none',
-            }}
-          >
+          <select aria-label={'Choose a variant of ' + product.title} value={selIdx} onChange={e => setSelIdx(Number(e.target.value))}>
             {product.variants.map((v, i) => (
               <option key={v.variantId} value={i}>{v.label} · {v.weight}</option>
             ))}
           </select>
         )}
-
-        {/* Price row */}
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 4 }}>
-          <span style={{ fontSize: 20, fontWeight: 800, color: C.cta }}>₹{variant?.price ?? '—'}</span>
-          {variant && variant.stock > 0 && variant.stock <= 5 && (
-            <span style={{ fontSize: 12, color: '#E65100', fontWeight: 600 }}>Only {variant.stock} left!</span>
-          )}
-          {variant && variant.stock > 5 && (
-            <span style={{ fontSize: 12, color: C.muted }}>In stock</span>
-          )}
+        <div className="price-row">
+          <strong>₹{variant?.price ?? '—'}</strong>
+          {variant?.stock > 0 && <span>{variant.stock <= 5 ? 'Only ' + variant.stock + ' left!' : 'In stock'}</span>}
         </div>
-
-        {/* Add to Cart */}
-        <button
-          disabled={limitReached}
-          onClick={() => onAddToCart(product, variant)}
-          style={{
-            marginTop: 'auto',
-            background: limitReached ? C.muted : C.cta,
-            color: '#fff',
-            border: 'none', borderRadius: 10,
-            padding: '10px 0', fontWeight: 700, fontSize: 14,
-            cursor: limitReached ? 'not-allowed' : 'pointer',
-            width: '100%', letterSpacing: 0.3,
-            transition: 'opacity 0.15s',
-          }}
-        >{outOfStock ? 'Sold Out' : limitReached ? 'All available stock in cart' : 'Add to Cart'}</button>
+        <button className="primary" disabled={limitReached} onClick={() => onAddToCart(product, variant)}>
+          {outOfStock ? 'Sold Out' : limitReached ? 'All available stock in cart' :
+            <>{quantity > 0 ? <Check size={17} /> : <Plus size={17} />} Add to Cart {quantity > 0 && <span key={quantity}>({quantity})</span>}</>}
+        </button>
       </div>
-    </div>
+    </article>
   );
 }
 
@@ -192,12 +108,12 @@ function ProductCard({ product, onAddToCart, priority, cart }) {
 function CheckoutSuccess({ order, emailEnabled, onViewOrders }) {
   return (
     <div style={{
-      background: '#F1FFF6', border: '1.5px solid #A5D6A7',
+      background: C.cardBg, border: '1px solid ' + C.border,
       borderRadius: 16, padding: 32, textAlign: 'center',
       display: 'flex', flexDirection: 'column', gap: 14, alignItems: 'center',
     }}>
-      <div style={{ fontSize: 48 }}>🎉</div>
-      <div style={{ fontWeight: 800, fontSize: 20, color: '#1B5E20' }}>Order Placed Successfully!</div>
+      <div style={{ fontSize: 48 }}><CircleCheck size={52} color="#356644" /></div>
+      <h2 className="page-title">Order Placed Successfully!</h2>
       <div style={{ fontSize: 15, color: '#2E7D32' }}>
         Your order <strong>{fmtOrderId(order._id)}</strong> has been received.
       </div>
@@ -211,7 +127,7 @@ function CheckoutSuccess({ order, emailEnabled, onViewOrders }) {
           borderRadius: 10, padding: '10px 28px',
           fontWeight: 700, fontSize: 14, cursor: 'pointer', marginTop: 8,
         }}
-      >📋 View My Orders</button>
+      >View My Orders</button>
     </div>
   );
 }
@@ -227,6 +143,7 @@ export default function CustomerView({ user }) {
       setProductPage(1);
       setSearch('');
       selectTab(tab);
+      window.scrollTo({ top: 0, behavior: 'instant' });
     }
   };
 
@@ -524,23 +441,6 @@ export default function CustomerView({ user }) {
   };
 
   // ── Styles ──────────────────────────────────────────────────────────────────
-  const tabBarStyle = {
-    position: 'sticky', top: 0, zIndex: 100,
-    background: C.canvas, borderBottom: `1px solid ${C.border}`,
-    display: 'flex', gap: 8, padding: '12px 24px',
-    overflowX: 'auto',
-  };
-
-  const tabStyle = (id) => ({
-    padding: '8px 18px', borderRadius: 999, fontSize: 14, fontWeight: 600,
-    cursor: 'pointer', whiteSpace: 'nowrap', letterSpacing: 0.2,
-    border: activeTab === id ? 'none' : `1.5px solid ${C.border}`,
-    background:  activeTab === id ? C.dark   : 'transparent',
-    color:       activeTab === id ? '#fff'   : C.darkAlt,
-    transition:  'all 0.18s',
-    display: 'flex', alignItems: 'center', gap: 6,
-  });
-
   const inputStyle = {
     width: '100%', padding: '9px 12px', borderRadius: 8, fontSize: 14,
     border: `1px solid ${C.border}`, background: '#fff', color: C.dark,
@@ -552,7 +452,7 @@ export default function CustomerView({ user }) {
   };
 
   const sectionLabelStyle = {
-    fontSize: 13, fontWeight: 700, color: C.gold,
+    fontSize: 13, fontWeight: 700, color: C.copper,
     textTransform: 'uppercase', letterSpacing: 0.8, marginBottom: 8,
   };
 
@@ -561,72 +461,51 @@ export default function CustomerView({ user }) {
     cursor: 'pointer',
     border: `1.5px solid ${active ? C.cta : C.border}`,
     background: active ? '#FFF3E0' : 'transparent',
-    color: active ? C.cta : C.muted,
+    color: active ? C.copper : C.muted,
     transition: 'all 0.15s',
   });
 
   // ─── Render ─────────────────────────────────────────────────────────────────
+  const collection = collections[activeTab];
   const tabs = [
-    { id: 'cakes',      label: '🍰 Cakes' },
-    { id: 'chocolates', label: '🍫 Chocolates' },
-    { id: 'hampers',    label: '🎁 Hampers' },
-    { id: 'cart',       label: null },
-    { id: 'orders',     label: '📋 My Orders' },
+    { id: 'cakes', label: 'Cakes', icon: CakeSlice },
+    { id: 'chocolates', label: 'Chocolates', icon: Candy },
+    { id: 'hampers', label: 'Hampers', icon: Gift },
+    { id: 'cart', label: 'Cart', icon: ShoppingBag },
+    { id: 'orders', label: 'My Orders', icon: ClipboardList },
   ];
 
   return (
-    <div style={{ minHeight: '100vh', background: C.canvas, fontFamily: "'Segoe UI', system-ui, sans-serif" }}>
-
+    <div className="shop">
       {cancelId && (
         <ConfirmAction title="Cancel order?" action="Confirm cancellation"
           onDismiss={() => setCancelId(null)} onConfirm={handleCancelOrder}>
           Cancel order #{cancelId.slice(-8).toUpperCase()}? This cannot be undone.
         </ConfirmAction>
       )}
-      {/* ── Navigation ── */}
-      <div style={tabBarStyle}>
-        {tabs.map(tab => {
-          if (tab.id === 'cart') {
-            return (
-              <button key="cart" disabled={checkoutLoading || !!payingId} onClick={() => setActiveTab('cart')} style={tabStyle('cart')}>
-                🛒 Cart
-                {cartCount > 0 && (
-                  <span style={{
-                    background: C.cta, color: '#fff',
-                    fontSize: 11, fontWeight: 800,
-                    borderRadius: 999, minWidth: 20, height: 20,
-                    display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-                    padding: '0 5px',
-                  }}>{cartCount}</span>
-                )}
-              </button>
-            );
-          }
-          return (
-            <button key={tab.id} disabled={checkoutLoading || !!payingId} onClick={() => setActiveTab(tab.id)} style={tabStyle(tab.id)}>
-              {tab.label}
-            </button>
-          );
-        })}
+      <nav className="shop-nav" aria-label="Storefront">
+        {tabs.map(({ id, label, icon: Icon }) => (
+          <button key={id} disabled={checkoutLoading || !!payingId} aria-current={activeTab === id ? 'page' : undefined}
+            onClick={() => setActiveTab(id)}>
+            <Icon size={19} /><span>{label}</span>
+            {id === 'cart' && cartCount > 0 && <strong key={cartCount} aria-live="polite">{cartCount}</strong>}
+          </button>
+        ))}
+      </nav>
 
-        {/* Greeting */}
-        <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', fontSize: 13, color: C.muted, whiteSpace: 'nowrap' }}>
-          👋 {user?.name || 'Guest'}
-        </div>
-      </div>
-
-      {/* ── Page Content ── */}
-      <div style={{ maxWidth: 1200, margin: '0 auto', padding: '28px 20px 60px' }}>
-
-        {/* ══ PRODUCT TABS ══ */}
-        {['cakes', 'chocolates', 'hampers'].includes(activeTab) && (
+      <div key={activeTab} className="shop-content">
+        {collection && (
           <div>
-            <h2 style={{ color: C.dark, fontWeight: 800, fontSize: 22, marginBottom: 20 }}>
-              {categoryEmoji[activeTab]} {activeTab.charAt(0).toUpperCase() + activeTab.slice(1)}
-            </h2>
-
-            <Search key={activeTab + ':' + search} label="Search this category" value={search}
-              onSearch={value => { setSearch(value); setProductPage(1); }} />
+            <div className="collection">
+              <img alt="" src={collection.image} />
+              <div className="kicker">The collection</div>
+              <h1>{collection.title} <em>{collection.noun}</em></h1>
+            </div>
+            <div className="shop-tools">
+              <h2>Explore {activeTab}</h2>
+              <Search key={activeTab + ':' + search} label="Search this category" value={search}
+                onSearch={value => { setSearch(value); setProductPage(1); }} />
+            </div>
             {prodLoading && (
               <div style={{ textAlign: 'center', padding: 60, color: C.muted, fontSize: 16 }}>
                 Loading delicious treats…
@@ -644,18 +523,14 @@ export default function CustomerView({ user }) {
 
             {!prodLoading && !prodError && products.length === 0 && (
               <div style={{ textAlign: 'center', padding: 80, color: C.muted }}>
-                <div style={{ fontSize: 48, marginBottom: 12 }}>{categoryEmoji[activeTab]}</div>
+                <div style={{ fontSize: 48, marginBottom: 12 }}><ShoppingBag size={40} /></div>
                 <div style={{ fontSize: 16, fontWeight: 600 }}>{search ? 'No matching products.' : 'No products available right now.'}</div>
                 <div style={{ fontSize: 13, marginTop: 6 }}>{search ? 'Try another search or clear the filter.' : 'Check back soon!'}</div>
               </div>
             )}
 
             {!prodLoading && !prodError && products.length > 0 && (
-              <div style={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fill, minmax(min(280px, 100%), 1fr))',
-                gap: 24,
-              }}>
+              <div className="products">
                 {products.map((product, index) => (
                   <ProductCard priority={index === 0}
                     key={product._id}
@@ -674,18 +549,18 @@ export default function CustomerView({ user }) {
         {/* ══ CART TAB ══ */}
         {activeTab === 'cart' && (
           <div>
-            <h2 style={{ color: C.dark, fontWeight: 800, fontSize: 22, marginBottom: 20 }}>🛒 Your Cart</h2>
+            <h2 className="page-title"> Your Cart</h2>
 
             {cart.length === 0 && !placedOrder && (
               <div style={{ textAlign: 'center', padding: 80, color: C.muted }}>
-                <div style={{ fontSize: 56, marginBottom: 14 }}>🛒</div>
+                <div style={{ fontSize: 56, marginBottom: 14 }}><ShoppingBag size={48} /></div>
                 <div style={{ fontSize: 16, fontWeight: 600, marginBottom: 8 }}>Your cart is empty</div>
                 <div style={{ fontSize: 13, marginBottom: 20 }}>Browse our delicious selection and add something sweet!</div>
                 <button
                   onClick={() => setActiveTab('cakes')}
                   style={{ background: C.cta, color: '#fff', border: 'none', borderRadius: 10, padding: '10px 28px', fontWeight: 700, fontSize: 14, cursor: 'pointer' }}
                 >
-                  🍰 Browse Cakes
+                  Browse Cakes
                 </button>
               </div>
             )}
@@ -699,7 +574,7 @@ export default function CustomerView({ user }) {
               <div className="checkout-grid">
 
                 {/* Left — Cart Items */}
-                <div style={{ background: C.cardBg, borderRadius: 16, border: `1px solid ${C.border}`, overflow: 'hidden' }}>
+                <div className="cart-items">
                   <div style={{ padding: '16px 20px', borderBottom: `1px solid ${C.border}`, fontWeight: 700, fontSize: 15, color: C.dark }}>
                     {cartCount} item{cartCount !== 1 ? 's' : ''}
                   </div>
@@ -718,7 +593,7 @@ export default function CustomerView({ user }) {
                           style={{ width: 60, height: 60, borderRadius: 8, objectFit: 'cover', flexShrink: 0 }} />
                       ) : (
                         <div style={{ width: 60, height: 60, borderRadius: 8, background: '#F3EDE5', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 28, flexShrink: 0 }}>
-                          🍫
+                          <ShoppingBag />
                         </div>
                       )}
 
@@ -731,10 +606,10 @@ export default function CustomerView({ user }) {
 
                       {/* Qty Controls */}
                       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
-                        <button disabled={checkoutLoading} onClick={() => changeQty(idx, -1)}
+                        <button disabled={checkoutLoading} aria-label="Decrease quantity" onClick={() => changeQty(idx, -1)}
                           style={{ width: 28, height: 28, borderRadius: 8, border: `1px solid ${C.border}`, background: '#fff', cursor: 'pointer', fontWeight: 700, fontSize: 16, color: C.dark, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>−</button>
                         <span style={{ fontWeight: 700, fontSize: 14, minWidth: 20, textAlign: 'center' }}>{item.quantity}</span>
-                        <button disabled={checkoutLoading || item.quantity >= item.stock} onClick={() => changeQty(idx, +1)}
+                        <button disabled={checkoutLoading || item.quantity >= item.stock} aria-label="Increase quantity" onClick={() => changeQty(idx, +1)}
                           style={{ width: 28, height: 28, borderRadius: 8, border: `1px solid ${C.border}`, background: '#fff', cursor: 'pointer', fontWeight: 700, fontSize: 16, color: C.dark, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>+</button>
                       </div>
 
@@ -744,19 +619,19 @@ export default function CustomerView({ user }) {
                       </div>
 
                       {/* Remove */}
-                      <button disabled={checkoutLoading} onClick={() => removeItem(idx)}
-                        style={{ background: 'transparent', border: 'none', cursor: 'pointer', color: C.muted, fontSize: 18, padding: 4, lineHeight: 1, flexShrink: 0 }}>✕</button>
+                      <button disabled={checkoutLoading} aria-label={'Remove ' + item.title} onClick={() => removeItem(idx)}
+                        style={{ background: 'transparent', border: 'none', cursor: 'pointer', color: C.muted, fontSize: 18, padding: 4, lineHeight: 1, flexShrink: 0 }}><X size={18} /></button>
                     </div>
                   ))}
                 </div>
 
                 {/* Right — Checkout Panel */}
-                <div style={{ background: C.cardBg, borderRadius: 16, border: `1px solid ${C.border}`, padding: 24, position: 'sticky', top: 76 }}>
-                  <div style={{ fontWeight: 800, fontSize: 17, color: C.dark, marginBottom: 20 }}>Complete Your Order</div>
+                <div className="checkout-panel">
+                  <h3>Complete Your Order</h3>
 
                   {checkoutError && (
                     <div role="alert" style={{ background: '#FFEBEE', color: '#B71C1C', borderRadius: 8, padding: '10px 14px', marginBottom: 16, fontSize: 13, fontWeight: 500 }}>
-                      ⚠️ {checkoutError}
+                      {checkoutError}
                     </div>
                   )}
 
@@ -766,8 +641,8 @@ export default function CustomerView({ user }) {
                     <div>
                       <label style={labelStyle}>Fulfillment Method</label>
                       <div style={{ display: 'flex', gap: 8 }}>
-                        <button type="button" onClick={() => { setCheckoutError(''); setFulfillMethod('delivery'); }} style={pillToggleStyle(fulfillMethod === 'delivery')}>🚚 Delivery</button>
-                        <button type="button" onClick={() => { setCheckoutError(''); setFulfillMethod('pickup'); }}   style={pillToggleStyle(fulfillMethod === 'pickup')}>🏪 Pickup</button>
+                        <button type="button" onClick={() => { setCheckoutError(''); setFulfillMethod('delivery'); }} style={pillToggleStyle(fulfillMethod === 'delivery')}><Truck size={16} /> Delivery</button>
+                        <button type="button" onClick={() => { setCheckoutError(''); setFulfillMethod('pickup'); }}   style={pillToggleStyle(fulfillMethod === 'pickup')}><Store size={16} /> Pickup</button>
                       </div>
                     </div>
 
@@ -807,7 +682,7 @@ export default function CustomerView({ user }) {
 
                     {/* Customizations */}
                     <div style={{ borderTop: `1px solid ${C.border}`, paddingTop: 14 }}>
-                      <div style={sectionLabelStyle}>🎀 Customizations</div>
+                      <div style={sectionLabelStyle}><Gift size={15} /> Customizations</div>
                       <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                         <div>
                           <label style={labelStyle}>Cake Message</label>
@@ -849,7 +724,7 @@ export default function CustomerView({ user }) {
                     {/* Delivery address */}
                     {fulfillMethod === 'delivery' && (
                       <div style={{ borderTop: `1px solid ${C.border}`, paddingTop: 14 }}>
-                        <div style={sectionLabelStyle}>📍 Delivery Address</div>
+                        <div style={sectionLabelStyle}><MapPin size={15} /> Delivery Address</div>
                         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                           <div>
                             <label style={labelStyle}>Recipient Name *</label>
@@ -909,12 +784,12 @@ export default function CustomerView({ user }) {
                           type="button"
                           onClick={() => setPaymentMethod('cod')}
                           style={pillToggleStyle(paymentMethod === 'cod')}
-                        >💵 Cash on Delivery (COD)</button>
+                        ><Banknote size={16} /> Cash on Delivery (COD)</button>
                         {onlinePayments ? <button
                           type="button"
                           onClick={() => setPaymentMethod('online_upi')}
                           style={pillToggleStyle(paymentMethod === 'online_upi')}
-                        >📱 Pay Online (UPI / QR / Cards)</button> : (
+                        ><CreditCard size={16} /> Pay Online (UPI / QR / Cards)</button> : (
                           <span style={{ color: C.dark, fontSize: 13 }}>
                             Online payments are unavailable. Pay in cash at pickup or delivery.
                           </span>
@@ -953,10 +828,10 @@ export default function CustomerView({ user }) {
         {activeTab === 'orders' && (
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap', marginBottom: 20 }}>
-              <h2 style={{ color: C.dark, fontWeight: 800, fontSize: 22, margin: 0 }}>📋 My Orders</h2>
+              <h2 className="page-title"> My Orders</h2>
               {!ordLoading && !ordError && (
                 <button type="button" disabled={!!payingId} style={historyButton(!!payingId)}
-                  onClick={() => setOrderRetry(n => n + 1)}>Refresh orders</button>
+                  onClick={() => setOrderRetry(n => n + 1)}><RefreshCw size={15} /> Refresh orders</button>
               )}
             </div>
 
@@ -986,14 +861,14 @@ export default function CustomerView({ user }) {
 
             {!ordLoading && !ordError && orders.length === 0 && (
               <div style={{ textAlign: 'center', padding: 80, color: C.muted }}>
-                <div style={{ fontSize: 56, marginBottom: 14 }}>📋</div>
+                <div style={{ fontSize: 56, marginBottom: 14 }}><ClipboardList size={48} /></div>
                 <div style={{ fontSize: 16, fontWeight: 600, marginBottom: 8 }}>No orders yet</div>
                 <div style={{ fontSize: 13, marginBottom: 20 }}>Place your first order and it will appear here!</div>
                 <button
                   onClick={() => setActiveTab('cakes')}
                   style={{ background: C.cta, color: '#fff', border: 'none', borderRadius: 10, padding: '10px 28px', fontWeight: 700, fontSize: 14, cursor: 'pointer' }}
                 >
-                  🍰 Start Shopping
+                  Start Shopping
                 </button>
               </div>
             )}
@@ -1005,7 +880,7 @@ export default function CustomerView({ user }) {
                   const canCancel = ord.orderStatus === 'placed' || ord.orderStatus === 'confirmed';
                   const slot   = TIME_SLOTS.find(s => s.value === ord.fulfillment?.timeSlot)?.label || ord.fulfillment?.timeSlot || '—';
                   return (
-                    <div key={ord._id} style={{ background: C.cardBg, borderRadius: 16, border: `1px solid ${C.border}`, overflow: 'hidden', boxShadow: '0 1px 6px rgba(43,30,22,0.06)' }}>
+                    <div className="order-ticket" key={ord._id} style={{ background: C.cardBg, borderRadius: 16, border: `1px solid ${C.border}`, overflow: 'hidden', boxShadow: '0 1px 6px rgba(43,30,22,0.06)' }}>
 
                       {/* Header */}
                       <div style={{ background: C.cream, padding: '14px 20px', display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center', borderBottom: `1px solid ${C.border}` }}>
@@ -1040,20 +915,20 @@ export default function CustomerView({ user }) {
 
                         {/* Fulfillment row */}
                         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 16, fontSize: 13, color: C.muted }}>
-                          <span>📅 {fmtDate(ord.fulfillment?.deliveryDate)}</span>
-                          <span>🕐 {slot}</span>
-                          <span>{ord.fulfillment?.method === 'delivery' ? '🚚 Delivery' : '🏪 Pickup'}</span>
+                          <span><CalendarDays size={15} /> {fmtDate(ord.fulfillment?.deliveryDate)}</span>
+                          <span><Clock3 size={15} /> {slot}</span>
+                          <span>{ord.fulfillment?.method === 'delivery' ? 'Delivery' : 'Pickup'}</span>
                           {ord.fulfillment?.method === 'delivery' && ord.fulfillment?.shippingAddress?.city && (
-                            <span>📍 {ord.fulfillment.shippingAddress.city}</span>
+                            <span><MapPin size={15} /> {ord.fulfillment.shippingAddress.city}</span>
                           )}
                         </div>
 
                         {/* Customizations highlights */}
                         {(ord.customizations?.cakeMessage || ord.customizations?.greetingCardMessage || ord.customizations?.dietaryNote) && (
                           <div style={{ fontSize: 12, color: C.muted, display: 'flex', gap: 14, flexWrap: 'wrap' }}>
-                            {ord.customizations.cakeMessage && <span>🎂 "{ord.customizations.cakeMessage}"</span>}
-                            {ord.customizations.greetingCardMessage && <span>💌 {ord.customizations.greetingCardMessage}</span>}
-                            {ord.customizations.dietaryNote && <span>🥗 {ord.customizations.dietaryNote}</span>}
+                            {ord.customizations.cakeMessage && <span><CakeSlice size={16} /> "{ord.customizations.cakeMessage}"</span>}
+                            {ord.customizations.greetingCardMessage && <span><Mail size={16} /> {ord.customizations.greetingCardMessage}</span>}
+                            {ord.customizations.dietaryNote && <span><Leaf size={16} /> {ord.customizations.dietaryNote}</span>}
                           </div>
                         )}
 

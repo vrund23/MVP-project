@@ -1,0 +1,76 @@
+.access { display:grid; grid-template-columns:52% 48%; min-height:100svh }
+.showcase { position:sticky; top:0; height:100svh; overflow:hidden; isolation:isolate; background:var(--mocha);
+  padding:clamp(32px,4vw,76px); color:var(--cream); display:flex; flex-direction:column; justify-content:space-between }
+.showcase img, .showcase::after { position:absolute; inset:0; width:100%; height:100%; z-index:-1 }
+.showcase img { object-fit:cover; animation:reveal 1.1s var(--ease) }
+.showcase::after { content:''; background:linear-gradient(180deg,#160b0499,transparent 27%,transparent 53%,#130804dc 100%) }
+.showcase .brand { font-size:clamp(26px,2.3vw,40px); animation:enter .65s var(--ease) }
+.showcase .brand svg { color:#f1d59b }
+.slide-caption p { font:500 clamp(50px,5vw,88px)/1 var(--display); letter-spacing:-.04em; margin:16px 0 25px; animation:enter .58s var(--ease) }
+.slide-caption .kicker { color:#f3d89f }
+.slide-controls,.slide-index { display:flex; gap:12px; align-items:center }
+.slide-controls>button { display:grid;place-items:center;border:1px solid #fff9;border-radius:50%;width:44px;height:44px }
+.slide-controls>button:hover { background:var(--cream); color:var(--mocha) }
+.slide-controls svg { width:19px }
+.slide-index { gap:7px; margin-right:auto }
+.slide-index button { height:40px; width:33px; transition:width .5s var(--ease) }
+.slide-index button::before { content:''; display:block; height:3px; border-radius:9px; background:#ffffff59 }
+.slide-index button[aria-current=true] { width:54px }
+.slide-index button[aria-current=true]::before { background:#f6dca8 }
+.auth-panel { display:grid; place-items:center; position:relative; overflow:hidden; isolation:isolate; padding:56px 8% }
+.auth-panel::before,.auth-panel::after { content:''; position:absolute; z-index:-1; width:min(36%,27svh); aspect-ratio:1.064;
+  background:url('../assets/cacao.svg') center / contain no-repeat; opacity:.28; pointer-events:none }
+.auth-panel::before { top:-3%; right:-5% }
+.auth-panel::after { bottom:-5%; left:-6%; transform:rotate(180deg) }
+.auth-content { width:min(100%,408px); text-align:center; min-width:0; animation:enter .52s var(--ease); color:var(--soft) }
+.ornament { color:#af6129; display:flex; justify-content:center; align-items:center; gap:14px; margin-bottom:18px }
+.ornament::before,.ornament::after { content:''; width:43px; height:1px; background:#cd9d67 }
+.auth-content h1 { font:600 clamp(44px,4.2vw,70px)/1 var(--display); color:var(--mocha); letter-spacing:-.046em }
+.auth-intro { margin:13px 0 35px; font-size:15px }
+.auth-content form { display:grid; gap:21px; grid-template-columns:minmax(0,1fr) }
+.auth-content label { font-size:14px; display:block; text-align:left; font-weight:600; color:var(--mocha) }
+.auth-content small { text-align:left; display:block; color:var(--soft); margin-top:5px; font-size:12px; font-weight:400 }
+.auth-content input,.auth-content select { width:100%; height:53px; color:var(--mocha); font-size:15px; font-weight:400;
+  border:1px solid #dacabd; background:#fffdfa; border-radius:10px; padding:0 14px; margin-top:8px }
+.auth-content .field { display:flex; align-items:center; position:relative; margin-top:8px }
+.auth-content .field input { padding-left:46px; margin-top:0 }
+.field>svg, .field button { position:absolute; color:#866a58 }
+.field svg { width:19px; height:19px }
+.field>svg { pointer-events:none; left:16px }
+.field button { right:5px; width:43px; height:43px; display:grid; place-items:center; border-radius:8px }
+.field button:hover { background:#f8eee3; color:var(--copper) }
+#account-password { padding-right:50px }
+.auth-content .primary { margin-top:7px }
+.switch { font-size:14px; margin-top:27px }
+.text-link,.auth-content [role=alert] button { color:var(--copper); font-weight:650; text-underline-offset:4px; text-decoration:underline; text-decoration-color:#c86a2877; margin-left:3px }
+.text-link:hover { text-decoration-color:currentColor }
+.auth-content [role=alert],.auth-content [role=status] { background:#f6eadf; color:#81361e; padding:12px; border-radius:10px; font-size:14px; margin:8px 0 }
+.auth-content:not(.login) h1 { font-size:clamp(36px,3.3vw,52px) }
+.auth-content.register .auth-intro { margin:8px 0 20px }
+.register form { gap:14px }
+.register input,.register select { height:47px }
+.recovery p { margin:16px 0 }
+.auth-content code { display:block; overflow-wrap:anywhere; background:#efe6d9; color:var(--mocha); padding:11px; border-radius:8px }
+.recovery-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; margin-bottom:20px }
+@media (max-width:1000px) {
+  .access { grid-template-columns:47% 53% }
+  .auth-panel::before,.auth-panel::after { width:30% }
+  .slide-caption p { font-size:43px }
+}
+@media (max-width:760px) {
+  .access { display:flex; flex-direction:column }
+  .showcase { position:relative; height:clamp(170px,30svh,290px); padding:22px 24px 15px }
+  .showcase img { object-position:50% 44% }
+  .showcase::after { background:linear-gradient(180deg,#150a05ab,transparent 55%,#150a059e) }
+  .showcase .brand { font-size:24px; gap:9px }
+  .slide-caption .kicker, .slide-caption p, .slide-controls>button { display:none }
+  .slide-index { margin:auto }
+  .slide-index button { width:26px; height:32px }
+  .slide-index button[aria-current=true] { width:42px }
+  .auth-panel { padding:36px 7% 50px; flex:1; background:var(--cream); margin-top:-16px; border-radius:20px 20px 0 0 }
+  .auth-content input, .auth-content select { font-size:16px }
+  .ornament { margin-bottom:12px }
+  .ornament svg { width:36px; height:31px }
+  .auth-intro { margin:10px 0 26px }
+  .auth-panel::after { width:24% }
+}
