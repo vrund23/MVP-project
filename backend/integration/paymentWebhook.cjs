@@ -4,6 +4,8 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { randomBytes, createHmac } = require('node:crypto');
 const { once } = require('node:events');
+const { spec, checkBody, checkResponse } = require('../quality/contract.cjs');
+const webhook = spec.paths['/payments/webhook'].post;
 const { testDatabase } = require('../test-support/database');
 
 test('signed Razorpay reconciliation on a disposable replica set', async t => {
@@ -48,6 +50,8 @@ test('signed Razorpay reconciliation on a disposable replica set', async t => {
       headers: { 'Content-Type': type, 'X-Razorpay-Signature': signature } });
     assert.equal(res.status, status);
     const data = await res.json();
+    checkResponse(webhook, status, data);
+    if (status === 200) checkBody(webhook, JSON.parse(body));
     assert.equal(data.success, status === 200);
     assert.ok(!JSON.stringify(data).includes('pay_one'));
   }
