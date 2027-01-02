@@ -40,7 +40,7 @@ const labelStyle = {
 const action = { width: '100%', marginTop: 14, padding: 13, background: C.cta, color: '#fff',
   border: 0, borderRadius: 10, cursor: 'pointer', fontWeight: 700 };
 
-export default function AuthPage({ onLoginSuccess }) {
+export default function AuthPage({ onLoginSuccess, signingOut, children }) {
   const [mode, setMode] = useState('login'); // 'login' | 'register'
   const [form, setForm] = useState({
     name: '', email: '', password: '',
@@ -65,6 +65,7 @@ export default function AuthPage({ onLoginSuccess }) {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (signingOut || loading) return;
     setError('');
     setLoading(true);
     try {
@@ -147,6 +148,7 @@ export default function AuthPage({ onLoginSuccess }) {
           padding: '32px 28px',
           boxShadow: '0 24px 64px rgba(0,0,0,0.45)',
         }}>
+          {children}
 
           {factor?.recoveryCodes ? (
             <section style={{ color: C.dark }}>
@@ -284,17 +286,17 @@ export default function AuthPage({ onLoginSuccess }) {
             {/* CTA */}
             <button
               type="submit"
-              disabled={loading}
+              disabled={loading || signingOut}
               style={{
                 marginTop: '6px',
                 padding: '13px',
-                background: loading ? '#B08060' : C.cta,
+                background: loading || signingOut ? '#B08060' : C.cta,
                 color: '#FFFFFF',
                 border: 'none',
                 borderRadius: '10px',
                 fontWeight: '700',
                 fontSize: '15px',
-                cursor: loading ? 'not-allowed' : 'pointer',
+                cursor: loading || signingOut ? 'not-allowed' : 'pointer',
                 letterSpacing: '0.3px',
               }}
             >

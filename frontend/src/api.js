@@ -11,6 +11,18 @@ const AUTH = isStaging ? '/staging-session-api'
 let access = null;
 let pending;
 const marker = 'm_session';
+export const logoutTimeout = 15000;
+
+// A pending sign-out survives reloads, but can never be used to restore a session.
+export function sessionState() {
+  const value = localStorage.getItem(marker);
+  const ending = /^(logout(?:-all)?):(.+)$/.exec(value);
+  return ending ? { ending: ending[1], id: ending[2] } : { id: value };
+}
+
+export function forgetAccess() {
+  access = null;
+}
 
 // Access credentials live in this tab only. The marker coordinates account
 // switches across tabs and has no authority to authenticate a request.
@@ -50,23 +62,25 @@ function signIn(path, body) {
   }))));
 }
 
-async function sessionPost(path, token) {
-  const options = { credentials: 'include', cache: 'no-store', redirect: 'error' };
+async function sessionPost(path, token, signal) {
+  const options = { credentials: 'include', cache: 'no-store', redirect: 'error', signal };
   const { csrf } = await handleResponse(await send(AUTH + '/csrf', options));
   return handleResponse(await send(AUTH + path, {
-    ...options, method: 'POST', body: '{}',
+    ...options, method: 'POST', body: '{}', keepalive: path.startsWith('/logout'),
     headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf,
       ...(token && { Authorization: 'Bearer ' + token }) },
   }));
 }
 
 function restore() {
+  const { id, ending } = sessionState();
+  if (!id || ending) return Promise.reject(new Error('Please sign in again.'));
   if (pending) return pending;
-  const id = localStorage.getItem(marker);
   pending = exclusive(async () => {
     try {
-      if (!id || localStorage.getItem(marker) !== id) throw new Error('Session changed. Reload this page.');
+      if (localStorage.getItem(marker) !== id) throw new Error('Session changed. Reload this page.');
       const data = await sessionPost('/refresh');
+      if (localStorage.getItem(marker) !== id) throw new Error('Session changed. Reload this page.');
       if (data.sessionId !== id || !data.token || !data.user?.id || !(data.expiresIn > 0)) {
         throw Object.assign(new Error('Please sign in again.'), { status: 401 });
       }
@@ -80,16 +94,37 @@ function restore() {
 }
 
 async function logout(all = false) {
-  const id = localStorage.getItem(marker);
-  if (all && (!access || access.until <= Date.now() + 15000)) await restore();
+  const { id, ending } = sessionState();
+  if (!id) return;
+  const action = all ? 'logout-all' : 'logout';
+  if ((ending && ending !== action) || (access && access.id !== id)) throw new Error('Session changed.');
+  const value = action + ':' + id;
+  const previous = access;
+  forgetAccess();
+  localStorage.setItem(marker, value);
+  window.dispatchEvent(new Event('session-expired'));
+
   return exclusive(async () => {
-    if (id !== localStorage.getItem(marker)) return;
-    try {
-      await sessionPost(all ? '/logout-all' : '/logout', all ? access.token : null);
-    } catch (error) {
-      if (error.status !== 401 || all) throw error;
+    if (localStorage.getItem(marker) !== value) return;
+    const signal = AbortSignal.timeout(logoutTimeout);
+    let token;
+    if (action === 'logout-all') {
+      // Renew only for revocation. Never restore the dashboard or publish the token.
+      if (previous && previous.until > Date.now() + 15000) {
+        token = previous.token;
+      } else {
+        const auth = await sessionPost('/refresh', null, signal);
+        if (auth.sessionId !== id || !auth.token) throw new Error('Session changed.');
+        token = auth.token;
+      }
     }
-    clear(id);
+    if (localStorage.getItem(marker) !== value) return;
+    try {
+      await sessionPost('/' + action, token, signal);
+    } catch (error) {
+      if (error.status !== 401 || action === 'logout-all') throw error;
+    }
+    if (localStorage.getItem(marker) === value) localStorage.removeItem(marker);
   });
 }
 
